@@ -88,6 +88,12 @@ pub enum Msg {
         /// it stopped ("cancelled" when the person clicked it away).
         result: Result<String, String>,
     },
+    /// Background uninstall result.
+    Uninstalled {
+        gen: u64,
+        idx: usize,
+        result: Result<(), String>,
+    },
     /// The whole release list for the version chooser.
     Versions {
         gen: u64,

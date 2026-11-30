@@ -192,44 +192,52 @@ impl Launcher {
         self.spawn_icon_load();
     }
 
-    /// Move the installed app to the Bin. The subscription stays.
+    /// Move the installed app to the Bin on a worker thread so the UI never
+    /// blocks. The subscription stays.
     pub(crate) fn uninstall(&mut self, idx: usize) {
         if let Some(job) = self.state.repos.get(idx).and_then(|r| r.job.as_ref()) {
             job.cancel.store(true, Ordering::SeqCst);
         }
         let name = repos()[idx].name;
+        let slug = repos()[idx].slug.to_string();
         let bundle = self.bundle_name(idx);
-        match install::uninstall_app(&bundle, &self.settings.install_dir) {
-            Ok(()) => {
-                self.state
-                    .rescan_installed(&self.settings.install_dir, &self.settings.bundle_overrides);
-                self.state.status = format!("已卸载 {name}（订阅保留）");
-            }
-            Err(e) => self.state.status = format!("卸载 {name} 失败: {e}"),
-        }
+        let install_dir = self.settings.install_dir.clone();
+        let tx = self.tx.clone();
+        let ctx = self.ctx.clone();
+        let gen = self.generation;
+        self.state.status = format!("正在卸载 {name}…");
+        std::thread::spawn(move || {
+            let result = install::uninstall_app_for(&bundle, &install_dir, Some(&slug));
+            let _ = tx.send(Msg::Uninstalled { gen, idx, result });
+            ctx.request_repaint();
+        });
     }
 
     /// Drop the subscription only: whatever is installed stays installed.
     pub(crate) fn delete_subscription(&mut self, idx: usize) {
         let name = repos()[idx].name;
         let builtin = catalog::is_builtin(repos()[idx].slug);
-        if builtin {
+        let removed = if builtin {
             self.toggle_subscription(idx);
+            true
         } else {
-            self.remove_repository(idx);
+            self.remove_repository(idx)
+        };
+        if removed {
+            self.state.status = format!("已删除订阅 {name}（已安装的 {name}.app 保留）");
         }
-        self.state.status = format!("已删除订阅 {name}（已安装的 {name}.app 保留）");
     }
 
     /// Remove a repository the person added. Built-ins are only ever switched off.
-    pub(crate) fn remove_repository(&mut self, idx: usize) {
+    /// Returns `true` when the repository was actually removed.
+    pub(crate) fn remove_repository(&mut self, idx: usize) -> bool {
         let list = repos();
         if idx >= list.len() || catalog::is_builtin(list[idx].slug) {
-            return;
+            return false;
         }
         if self.state.busy(idx) {
             self.state.status = "该仓库正在下载，请稍后再移除".to_string();
-            return;
+            return false;
         }
         let slug = list[idx].slug.to_string();
         let id = list[idx].id.to_string();
@@ -240,6 +248,7 @@ impl Launcher {
         state::save_settings(&self.settings);
         self.rebuild_repos();
         self.state.status = format!("已移除订阅 {slug}");
+        true
     }
 
     /// Start updating every subscribed app that currently has an update waiting.
@@ -357,6 +366,19 @@ impl Launcher {
                         }
                     }
                     done_seen = true;
+                }
+                Msg::Uninstalled { gen, idx, result } if idx_ok(gen, idx, &self.state.repos) => {
+                    let name = repos()[idx].name;
+                    match result {
+                        Ok(()) => {
+                            self.state.rescan_installed(
+                                &self.settings.install_dir,
+                                &self.settings.bundle_overrides,
+                            );
+                            self.state.status = format!("已卸载 {name}（订阅保留）");
+                        }
+                        Err(e) => self.state.status = format!("卸载 {name} 失败: {e}"),
+                    }
                 }
                 Msg::Icon {
                     gen,
@@ -709,7 +731,8 @@ impl Launcher {
     /// Open the installed app.
     pub(crate) fn open_app(&mut self, idx: usize) {
         let bundle = self.bundle_name(idx);
-        match install::open_app(&bundle, &self.settings.install_dir) {
+        let slug = repos()[idx].slug;
+        match install::open_app_for(&bundle, &self.settings.install_dir, Some(slug)) {
             Ok(()) => self.state.status = format!("已打开 {}", repos()[idx].name),
             Err(e) => self.state.status = format!("打开失败: {e}"),
         }

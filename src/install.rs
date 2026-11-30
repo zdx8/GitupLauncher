@@ -24,6 +24,39 @@ fn run(cmd: &mut Command) -> Result<String, String> {
     }
 }
 
+/// Run a command with a hard wall-clock timeout so a hung helper can never
+/// block a worker or UI thread indefinitely.
+fn run_with_timeout(cmd: &mut Command, timeout: std::time::Duration) -> Result<String, String> {
+    use std::process::Stdio;
+    let prog = cmd.get_program().to_string_lossy().to_string();
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| format!("无法运行 {prog}: {e}"))?;
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => {
+                let out = child
+                    .wait_with_output()
+                    .map_err(|e| format!("等待 {prog} 失败: {e}"))?;
+                if out.status.success() {
+                    return Ok(String::from_utf8_lossy(&out.stdout).trim().to_string());
+                } else {
+                    return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+                }
+            }
+            Ok(None) => {
+                if std::time::Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("{prog} 执行超时"));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            Err(e) => return Err(format!("检查 {prog} 状态失败: {e}")),
+        }
+    }
+}
+
 /// Expand a leading `~` or `~/` in a user-configured path.
 pub fn expand_install_dir(install_dir: &str) -> PathBuf {
     let trimmed = install_dir.trim();
@@ -63,23 +96,27 @@ fn app_dirs(install_dir: &str) -> Vec<PathBuf> {
 
 /// Gently ask a running app to quit before replacing or moving it to the Bin.
 /// Passes the bundle name via `argv` so quotes, backslashes, or newlines can
-/// never break AppleScript syntax.
+/// never break AppleScript syntax, and bounds the wait with a short timeout
+/// so an unresponsive app or confirmation dialog cannot hang.
 fn quit_running_app(bundle: &str) {
     if bundle.is_empty() {
         return;
     }
-    let ok = run(Command::new("osascript").args([
-        "-e",
-        "on run argv",
-        "-e",
-        "set appName to item 1 of argv",
-        "-e",
-        "if application appName is running then tell application appName to quit",
-        "-e",
-        "end run",
-        "--",
-        bundle,
-    ]))
+    let ok = run_with_timeout(
+        Command::new("osascript").args([
+            "-e",
+            "on run argv",
+            "-e",
+            "set appName to item 1 of argv",
+            "-e",
+            "if application appName is running then tell application appName to quit",
+            "-e",
+            "end run",
+            "--",
+            bundle,
+        ]),
+        std::time::Duration::from_secs(3),
+    )
     .is_ok();
     if ok {
         std::thread::sleep(std::time::Duration::from_millis(350));
@@ -269,41 +306,151 @@ pub fn discover_bundle_stem(bundle: &str, install_dir: &str, slug: &str) -> Opti
     }
 }
 
-/// Open the installed app, by path first and by name as a fallback.
-pub fn open_app(bundle: &str, install_dir: &str) -> Result<(), String> {
-    if let Some(app) = resolve_app(bundle, install_dir, None) {
-        return run(Command::new("open").arg(&app.path)).map(|_| ());
+/// Open the installed app, by path first and by name as a fallback. `slug`
+/// disambiguates renamed bundles.
+pub fn open_app_for(bundle: &str, install_dir: &str, slug: Option<&str>) -> Result<(), String> {
+    let timeout = std::time::Duration::from_secs(3);
+    if let Some(app) = resolve_app(bundle, install_dir, slug) {
+        return run_with_timeout(Command::new("open").arg(&app.path), timeout).map(|_| ());
     }
-    run(Command::new("open").args(["-a", bundle])).map(|_| ())
+    run_with_timeout(Command::new("open").args(["-a", bundle]), timeout).map(|_| ())
 }
 
-/// Move the installed `<bundle>.app` to the Bin.
-pub fn uninstall_app(bundle: &str, install_dir: &str) -> Result<(), String> {
-    let Some(app) = resolve_app(bundle, install_dir, None) else {
+/// Move the installed `<bundle>.app` to the Bin, using `slug` to disambiguate
+/// renamed bundles.
+pub fn uninstall_app_for(
+    bundle: &str,
+    install_dir: &str,
+    slug: Option<&str>,
+) -> Result<(), String> {
+    let Some(app) = resolve_app(bundle, install_dir, slug) else {
         return Err("没有在本机找到该应用".to_string());
     };
     trash_app_at(&app.path)
 }
 
-/// Move one `.app` bundle to the Bin (Finder trash).
+/// Move one `.app` bundle to the Bin via Cocoa's `NSFileManager` rather than
+/// Finder AppleEvents, avoiding Automation TCC prompts and Finder hangs.
 fn trash_app_at(app: &Path) -> Result<(), String> {
     let stem = app
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("app");
     quit_running_app(stem);
-    let path_str = app.to_string_lossy();
-    run(Command::new("osascript").args([
-        "-e",
-        "on run argv",
-        "-e",
-        "tell application \"Finder\" to delete POSIX file (item 1 of argv)",
-        "-e",
-        "end run",
-        "--",
-        &path_str,
-    ]))?;
-    Ok(())
+    trash_via_nsfilemanager(app)
+}
+
+#[cfg(target_os = "macos")]
+fn trash_via_nsfilemanager(path: &Path) -> Result<(), String> {
+    use std::ffi::{c_char, c_void, CStr, CString};
+    use std::os::unix::ffi::OsStrExt;
+
+    #[repr(transparent)]
+    #[derive(Clone, Copy)]
+    struct Id(*mut c_void);
+
+    #[repr(transparent)]
+    #[derive(Clone, Copy)]
+    struct Sel(*mut c_void);
+
+    #[link(name = "Foundation", kind = "framework")]
+    extern "C" {}
+
+    extern "C" {
+        fn objc_getClass(name: *const c_char) -> Id;
+        fn sel_registerName(name: *const c_char) -> Sel;
+        fn objc_msgSend();
+    }
+
+    let c_path = CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| "应用路径包含无效字符".to_string())?;
+
+    unsafe {
+        let msg_cls_sel: unsafe extern "C" fn(Id, Sel) -> Id =
+            std::mem::transmute(objc_msgSend as *const ());
+        let msg_str_from_utf8: unsafe extern "C" fn(Id, Sel, *const c_char) -> Id =
+            std::mem::transmute(objc_msgSend as *const ());
+        let msg_file_url: unsafe extern "C" fn(Id, Sel, Id, bool) -> Id =
+            std::mem::transmute(objc_msgSend as *const ());
+        let msg_trash: unsafe extern "C" fn(Id, Sel, Id, *mut Id, *mut Id) -> bool =
+            std::mem::transmute(objc_msgSend as *const ());
+        let msg_utf8: unsafe extern "C" fn(Id, Sel) -> *const c_char =
+            std::mem::transmute(objc_msgSend as *const ());
+
+        let pool_cls = objc_getClass(c"NSAutoreleasePool".as_ptr());
+        let pool = if pool_cls.0.is_null() {
+            Id(std::ptr::null_mut())
+        } else {
+            msg_cls_sel(pool_cls, sel_registerName(c"new".as_ptr()))
+        };
+
+        let res = (|| -> Result<(), String> {
+            let ns_string_cls = objc_getClass(c"NSString".as_ptr());
+            let ns_url_cls = objc_getClass(c"NSURL".as_ptr());
+            let ns_fm_cls = objc_getClass(c"NSFileManager".as_ptr());
+            if ns_string_cls.0.is_null() || ns_url_cls.0.is_null() || ns_fm_cls.0.is_null() {
+                return Err("无法加载 Foundation 类".to_string());
+            }
+
+            let ns_path = msg_str_from_utf8(
+                ns_string_cls,
+                sel_registerName(c"stringWithUTF8String:".as_ptr()),
+                c_path.as_ptr(),
+            );
+            if ns_path.0.is_null() {
+                return Err("无法转换应用路径".to_string());
+            }
+
+            let url = msg_file_url(
+                ns_url_cls,
+                sel_registerName(c"fileURLWithPath:isDirectory:".as_ptr()),
+                ns_path,
+                true,
+            );
+            if url.0.is_null() {
+                return Err("无法构造文件 URL".to_string());
+            }
+
+            let fm = msg_cls_sel(ns_fm_cls, sel_registerName(c"defaultManager".as_ptr()));
+            let mut err = Id(std::ptr::null_mut());
+            let ok = msg_trash(
+                fm,
+                sel_registerName(c"trashItemAtURL:resultingItemURL:error:".as_ptr()),
+                url,
+                std::ptr::null_mut(),
+                &mut err,
+            );
+            if ok {
+                Ok(())
+            } else if !err.0.is_null() {
+                let desc = msg_cls_sel(err, sel_registerName(c"localizedDescription".as_ptr()));
+                let utf8 = if !desc.0.is_null() {
+                    msg_utf8(desc, sel_registerName(c"UTF8String".as_ptr()))
+                } else {
+                    std::ptr::null()
+                };
+                if !utf8.is_null() {
+                    Err(CStr::from_ptr(utf8).to_string_lossy().into_owned())
+                } else {
+                    Err("无法将应用移入废纸篓".to_string())
+                }
+            } else {
+                Err("无法将应用移入废纸篓".to_string())
+            }
+        })();
+
+        if !pool.0.is_null() {
+            let msg_drain: unsafe extern "C" fn(Id, Sel) =
+                std::mem::transmute(objc_msgSend as *const ());
+            msg_drain(pool, sel_registerName(c"drain".as_ptr()));
+        }
+        res
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn trash_via_nsfilemanager(path: &Path) -> Result<(), String> {
+    std::fs::remove_dir_all(path).map_err(|e| format!("删除失败: {e}"))
 }
 
 /// Every `.app` under the install dirs whose `CFBundleIdentifier` matches.
@@ -757,5 +904,38 @@ mod tests {
         if let Some(app) = app {
             assert_ne!(app.stem, "Antigravity");
         }
+    }
+
+    #[test]
+    fn trash_via_nsfilemanager_moves_dummy_bundle_to_trash() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("gitup-trash-test-{stamp}"));
+        let dummy = dir.join("DummyTestApp.app");
+        std::fs::create_dir_all(dummy.join("Contents")).unwrap();
+        std::fs::write(dummy.join("Contents/Info.plist"), b"test").unwrap();
+
+        trash_via_nsfilemanager(&dummy).expect("NSFileManager trash should succeed");
+        assert!(!dummy.exists(), "source bundle should be moved to Trash");
+
+        if let Ok(home) = std::env::var("HOME") {
+            let trashed = PathBuf::from(home).join(".Trash/DummyTestApp.app");
+            if trashed.exists() {
+                let _ = std::fs::remove_dir_all(&trashed);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn run_with_timeout_kills_slow_process() {
+        let err = run_with_timeout(
+            Command::new("/bin/sleep").arg("5"),
+            std::time::Duration::from_millis(100),
+        )
+        .expect_err("sleep should time out");
+        assert!(err.contains("超时"));
     }
 }
