@@ -4,3 +4,5 @@
 *.app/
 /shots/
 .DS_Store
+# Local website backups (not published)
+/extras/

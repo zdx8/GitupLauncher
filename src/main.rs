@@ -56,7 +56,7 @@ pub(crate) const FOOTER_H: f32 = 30.0;
 pub(crate) const WORDMARK_X: f32 = 92.0;
 /// A few addresses, for the bulk importer's demo screen.
 pub(crate) const SAMPLE_LIST: &str = "https://github.com/diamondfsd/luna-ai-cut
-zdx8/NetScope-macOS
+zdx8/NetScope
 # 以 # 开头的行会被跳过
 不是链接的一行";
 
@@ -132,6 +132,9 @@ pub(crate) enum Filter {
 
 pub(crate) struct Launcher {
     pub(crate) state: State,
+    /// Monotonic generation bumped whenever the repository list changes shape,
+    /// preventing stale worker messages from landing on shifted indices.
+    pub(crate) generation: u64,
     pub(crate) demo: Demo,
     pub(crate) pending_menu: Option<(Rect, usize)>,
     pub(crate) pending_sort: Option<Rect>,
@@ -192,6 +195,7 @@ impl Launcher {
         state.rescan_installed(&settings.install_dir, &settings.bundle_overrides);
         let mut launcher = Self {
             state,
+            generation: 0,
             demo: Demo::None,
             pending_menu: None,
             pending_sort: None,

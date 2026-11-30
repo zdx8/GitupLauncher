@@ -5,7 +5,7 @@ use crate::self_update::SelfUpdateState;
 use crate::state::{Layout as View, SortBy};
 use crate::theme::*;
 use crate::version;
-use crate::widgets::{line, measure, primary_button};
+use crate::widgets::{line, measure, open_https_url, primary_button};
 use crate::{
     Filter, Launcher, Page, FOOTER_H, MARGIN, TOPBAR_H, WORDMARK_X,
 };
@@ -540,7 +540,7 @@ impl Launcher {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         if resp.clicked() {
-            let _ = std::process::Command::new("open").arg(url).spawn();
+            let _ = open_https_url(url);
             self.state.status = "已在浏览器打开项目地址".to_string();
         }
     }

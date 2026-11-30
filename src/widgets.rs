@@ -194,6 +194,20 @@ pub(crate) fn clipboard_text() -> Option<String> {
     }
 }
 
+/// Safely open an external HTTPS URL in the default browser. Rejects non-HTTPS
+/// schemes (e.g. `file://`) and control characters so untrusted metadata can
+/// never invoke local apps or files via macOS `open`.
+pub(crate) fn open_https_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    if !trimmed.starts_with("https://") || trimmed.chars().any(|c| c.is_control()) {
+        return false;
+    }
+    std::process::Command::new("open")
+        .arg(trimmed)
+        .spawn()
+        .is_ok()
+}
+
 /// Switches the window system's "a drag on the background moves the
 /// window" on or off, while the window is already open. It has to be off
 /// while the pointer is over a text box: with it on, AppKit claims the drag

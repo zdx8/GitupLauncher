@@ -61,18 +61,27 @@ fn app_dirs(install_dir: &str) -> Vec<PathBuf> {
     dirs
 }
 
-/// Escape a string for safe embedding inside AppleScript double quotes.
-fn escape_applescript(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('"', "\\\"")
-}
-
 /// Gently ask a running app to quit before replacing or moving it to the Bin.
+/// Passes the bundle name via `argv` so quotes, backslashes, or newlines can
+/// never break AppleScript syntax.
 fn quit_running_app(bundle: &str) {
-    let escaped = escape_applescript(bundle);
-    let script = format!(
-        "if application \"{escaped}\" is running then tell application \"{escaped}\" to quit"
-    );
-    if run(Command::new("osascript").arg("-e").arg(&script)).is_ok() {
+    if bundle.is_empty() {
+        return;
+    }
+    let ok = run(Command::new("osascript").args([
+        "-e",
+        "on run argv",
+        "-e",
+        "set appName to item 1 of argv",
+        "-e",
+        "if application appName is running then tell application appName to quit",
+        "-e",
+        "end run",
+        "--",
+        bundle,
+    ]))
+    .is_ok();
+    if ok {
         std::thread::sleep(std::time::Duration::from_millis(350));
     }
 }
@@ -283,9 +292,17 @@ fn trash_app_at(app: &Path) -> Result<(), String> {
         .and_then(|s| s.to_str())
         .unwrap_or("app");
     quit_running_app(stem);
-    let escaped = escape_applescript(&app.display().to_string());
-    let script = format!("tell application \"Finder\" to delete POSIX file \"{escaped}\"");
-    run(Command::new("osascript").arg("-e").arg(&script))?;
+    let path_str = app.to_string_lossy();
+    run(Command::new("osascript").args([
+        "-e",
+        "on run argv",
+        "-e",
+        "tell application \"Finder\" to delete POSIX file (item 1 of argv)",
+        "-e",
+        "end run",
+        "--",
+        &path_str,
+    ]))?;
     Ok(())
 }
 
@@ -324,6 +341,7 @@ fn path_version_key(app: &Path) -> Option<crate::version::Version> {
 ///
 /// Keeps `prefer` when it is one of the copies; otherwise keeps the highest
 /// version. Returns the paths that were trashed.
+#[allow(dead_code)]
 pub fn dedupe_same_identifier(install_dir: &str, prefer: Option<&Path>) -> Vec<PathBuf> {
     let mut by_id: std::collections::BTreeMap<String, Vec<PathBuf>> =
         std::collections::BTreeMap::new();
@@ -397,8 +415,16 @@ fn icon_cache_dir() -> PathBuf {
     PathBuf::from(home).join("Library/Caches/GitupLauncher/icons")
 }
 
-fn sanitize_filename(name: &str) -> String {
-    name.chars()
+/// Strip any directory components and replace unsafe characters so an
+/// untrusted filename (e.g. a GitHub release asset name) can never traverse
+/// outside its intended parent directory.
+pub fn sanitize_filename(name: &str) -> String {
+    let base = Path::new(name)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("file");
+    let cleaned: String = base
+        .chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
                 c
@@ -406,7 +432,13 @@ fn sanitize_filename(name: &str) -> String {
                 '_'
             }
         })
-        .collect()
+        .collect();
+    let cleaned = cleaned.trim_matches('.').to_string();
+    if cleaned.is_empty() {
+        "file".to_string()
+    } else {
+        cleaned
+    }
 }
 
 /// Candidate `.icns` paths inside an app bundle, in preference order.
@@ -473,6 +505,11 @@ pub fn bundle_icon_png_for(
     if std::fs::create_dir_all(&cache_dir).is_err() {
         return None;
     }
+    let seq = INSTALL_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_png = cache_dir.join(format!(
+        ".{}-{mtime}-{seq}.tmp.png",
+        sanitize_filename(&app.stem)
+    ));
     for icon in icon_candidates(&app.path) {
         let converted = run(
             Command::new("sips")
@@ -483,15 +520,17 @@ pub fn bundle_icon_png_for(
                 .arg("256")
                 .arg(&icon)
                 .arg("--out")
-                .arg(&cached_png),
+                .arg(&tmp_png),
         );
         if converted.is_ok() {
-            if let Ok(bytes) = std::fs::read(&cached_png) {
+            if let Ok(bytes) = std::fs::read(&tmp_png) {
                 if !bytes.is_empty() {
+                    let _ = std::fs::rename(&tmp_png, &cached_png);
                     return Some(bytes);
                 }
             }
         }
+        let _ = std::fs::remove_file(&tmp_png);
     }
     None
 }
@@ -619,7 +658,12 @@ pub fn install_asset(
         }
 
         let dst = target_dir.join(format!("{actual_bundle}.app"));
-        let backup = tmp.join("old.app");
+        // Place the backup in the same directory/volume as `dst` so `rename`
+        // stays atomic even when `install_dir` is on an external disk.
+        let backup = target_dir.join(format!(
+            ".{}.bak.{seq}-{nanos}.app",
+            sanitize_filename(&actual_bundle)
+        ));
         let had_old = dst.exists();
         if had_old {
             quit_running_app(&actual_bundle);
@@ -637,13 +681,21 @@ pub fn install_asset(
         let copied = run(Command::new("ditto").arg(&src_app).arg(&dst));
         match copied {
             Ok(_) => {
-                let _ = run(Command::new("xattr").args(["-cr"]).arg(&dst));
+                if had_old {
+                    let _ = std::fs::remove_dir_all(&backup);
+                }
+                // Only strip quarantine for curated built-in apps; custom
+                // third-party repos keep macOS Gatekeeper protection intact.
+                if !preserve_archive_name {
+                    let _ = run(Command::new("xattr").args(["-cr"]).arg(&dst));
+                }
                 // Drop leftover copies that share this identifier
                 // (`snow-shot.app` after installing `Snow Shot.app`).
                 trash_other_copies(&dst, install_dir);
                 Ok(actual_bundle)
             }
             Err(e) => {
+                let _ = std::fs::remove_dir_all(&dst);
                 if had_old {
                     let _ = std::fs::rename(&backup, &dst);
                 }
@@ -653,7 +705,9 @@ pub fn install_asset(
     })();
 
     if let Some(m) = &mount {
-        let _ = run(Command::new("hdiutil").arg("detach").arg(m));
+        if run(Command::new("hdiutil").arg("detach").arg(m)).is_err() {
+            let _ = run(Command::new("hdiutil").args(["detach", "-force"]).arg(m));
+        }
     }
     let _ = std::fs::remove_dir_all(&tmp);
     result

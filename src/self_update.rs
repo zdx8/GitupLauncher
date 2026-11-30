@@ -1,6 +1,6 @@
 //! Self-update engine for Gitup Launcher itself.
 //!
-//! Checks `zdx8/GitupLauncher-macOS` on GitHub Releases, downloads and stages the
+//! Checks `zdx8/GitupLauncher` on GitHub Releases, downloads and stages the
 //! macOS `.app` bundle into a temporary staging directory, and atomically
 //! replaces the running `.app` bundle via a detached shell helper before
 //! relaunching the new version.
@@ -13,10 +13,8 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 /// Default GitHub repository slug for Gitup Launcher itself. This is the
-/// public repository the releases are actually published to; the shorter
-/// `zdx8/GitupLauncher` name does not exist, and pointing the updater at it
-/// made every check answer 404.
-const DEFAULT_SELF_REPO: &str = "zdx8/GitupLauncher-macOS";
+/// public repository the releases are published to.
+const DEFAULT_SELF_REPO: &str = "zdx8/GitupLauncher";
 
 /// The bundle name produced by `bundle.sh`.
 const SELF_BUNDLE_NAME: &str = "Gitup Launcher";
@@ -179,15 +177,24 @@ pub fn stage_update(file: &Path, kind: AssetKind) -> Result<(PathBuf, PathBuf), 
 
         run(Command::new("ditto").arg(&src_app).arg(&staged_app))
             .map_err(|e| format!("暂存新版本失败: {e}"))?;
-        if !staged_app.join("Contents/Info.plist").exists() {
-            return Err("暂存的应用包不完整（缺少 Info.plist）".to_string());
+        if !staged_app.join("Contents/Info.plist").exists()
+            || !staged_app.join("Contents/MacOS/gitup-launcher").exists()
+        {
+            return Err("暂存的应用包不完整（缺少 Info.plist 或主程序）".to_string());
         }
+        // Verify code signature integrity (works for both Developer ID and ad-hoc signed bundles).
+        run(Command::new("codesign")
+            .args(["--verify", "--deep", "--strict"])
+            .arg(&staged_app))
+        .map_err(|e| format!("新版本代码签名校验失败，已中止更新: {e}"))?;
         let _ = run(Command::new("xattr").args(["-cr"]).arg(&staged_app));
         Ok(staged_app.clone())
     })();
 
     if let Some(m) = &mount {
-        let _ = run(Command::new("hdiutil").arg("detach").arg(m));
+        if run(Command::new("hdiutil").arg("detach").arg(m)).is_err() {
+            let _ = run(Command::new("hdiutil").args(["detach", "-force"]).arg(m));
+        }
     }
     // Remove intermediate unzipped folder to keep staging small.
     let _ = std::fs::remove_dir_all(staging_dir.join("unzipped"));

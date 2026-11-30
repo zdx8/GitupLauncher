@@ -8,7 +8,7 @@ use crate::install;
 use crate::self_update;
 use crate::state::{self, JobPhase, Msg, State};
 use crate::version;
-use crate::widgets::clipboard_text;
+use crate::widgets::{clipboard_text, open_https_url};
 use crate::{Batch, Launcher, Page, Picker};
 use eframe::egui;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -66,19 +66,6 @@ impl Launcher {
                 }
             }
         }
-        // Collapse rename leftovers (same CFBundleIdentifier, two folder names).
-        // Keeps the higher version — e.g. Snow Shot 1.6.5 over snow-shot 1.6.3.
-        let removed = install::dedupe_same_identifier(&install_dir, None);
-        if !removed.is_empty() {
-            dirty = true;
-            let names: Vec<String> = removed
-                .iter()
-                .filter_map(|p| p.file_stem().and_then(|s| s.to_str()).map(str::to_string))
-                .collect();
-            if !names.is_empty() {
-                self.state.status = format!("已清理重复安装：{}", names.join("、"));
-            }
-        }
         if dirty {
             state::save_settings(&self.settings);
         }
@@ -92,6 +79,7 @@ impl Launcher {
             .rescan_installed(&self.settings.install_dir, &self.settings.bundle_overrides);
         let tx = self.tx.clone();
         let ctx = self.ctx.clone();
+        let gen = self.generation;
         let install_dir = self.settings.install_dir.clone();
         let bundles: Vec<(usize, String, String)> = repos()
             .iter()
@@ -118,6 +106,7 @@ impl Launcher {
                     icon::clear_white_plate(width, height, &mut rgba);
                     let uv = icon::artwork_uv(width, height, &rgba);
                     let _ = tx.send(Msg::Icon {
+                        gen,
                         idx,
                         width,
                         height,
@@ -140,6 +129,7 @@ impl Launcher {
         } else {
             Some(self.settings.github_token.clone())
         };
+        let gen = self.generation;
         for idx in 0..repos().len() {
             if !self.state.subscribed[idx] {
                 continue;
@@ -161,7 +151,7 @@ impl Launcher {
                     etag.as_deref(),
                     tok.as_deref(),
                 );
-                let _ = tx.send(Msg::Meta { idx, result });
+                let _ = tx.send(Msg::Meta { gen, idx, result });
                 if !cached_desc {
                     if let Some(text) = github::fetch_repo_description(&slug, tok.as_deref()) {
                         let _ = tx.send(Msg::Description { slug, text });
@@ -174,6 +164,9 @@ impl Launcher {
 
     /// Rebuild every per-row table after the live list has changed shape.
     pub(crate) fn rebuild_repos(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.picker = None;
+        self.menu_for = None;
         for repo in self.state.repos.iter() {
             if let Some(job) = &repo.job {
                 job.cancel.store(true, Ordering::SeqCst);
@@ -276,12 +269,15 @@ impl Launcher {
         let mut etags_dirty = false;
         let mut desc_dirty = false;
         let mut settings_dirty = false;
+        let cur_gen = self.generation;
         while let Ok(msg) = self.rx.try_recv() {
-            // A list resize may have left an old answer on the way; it
-            // must not land on whatever row happens to sit at that index.
-            let idx_ok = |idx: usize, repos: &Vec<state::RepoState>| idx < repos.len();
+            // A list resize bumps `generation`, so stale answers from an older
+            // list layout never land on shifted indices.
+            let idx_ok = |gen: u64, idx: usize, repos: &Vec<state::RepoState>| {
+                gen == cur_gen && idx < repos.len()
+            };
             match msg {
-                Msg::Meta { idx, result } if idx_ok(idx, &self.state.repos) => {
+                Msg::Meta { gen, idx, result } if idx_ok(gen, idx, &self.state.repos) => {
                     let slug = repos()[idx].slug.to_string();
                     match result {
                         Ok(github::ReleaseFetch::Fresh { info, etag }) => {
@@ -304,21 +300,30 @@ impl Launcher {
                         }
                         Err(e) => match self.releases.get(&slug).and_then(github::from_json) {
                             Some(rel) => {
+                                let reason = if e.contains("Token 无效") {
+                                    "GitHub Token 无效，已显示上次缓存（请在设置中检查）".to_string()
+                                } else if e.contains("限流") {
+                                    "GitHub API 已达匿名限流，已显示上次缓存（建议在设置中配置 Token）".to_string()
+                                } else if e.contains("不存在") || e.contains("没有发布") {
+                                    format!("{}：{}，已显示上次缓存", repos()[idx].name, e)
+                                } else {
+                                    let short: String = e.chars().take(48).collect();
+                                    format!("GitHub 连接失败（{short}），已显示上次缓存")
+                                };
                                 self.state.apply_meta(idx, Ok(rel));
-                                self.state.status =
-                                    "GitHub 暂时无法访问，显示的是上次读取的版本信息".to_string();
+                                self.state.status = reason;
                             }
                             None => self.state.apply_meta(idx, Err(e)),
                         },
                     }
                 }
-                Msg::Progress { idx, done, total } if idx_ok(idx, &self.state.repos) => {
+                Msg::Progress { gen, idx, done, total } if idx_ok(gen, idx, &self.state.repos) => {
                     self.state.apply_progress(idx, done, total)
                 }
-                Msg::Installing { idx } if idx_ok(idx, &self.state.repos) => {
+                Msg::Installing { gen, idx } if idx_ok(gen, idx, &self.state.repos) => {
                     self.state.apply_installing(idx)
                 }
-                Msg::Done { idx, bundle, result } if idx_ok(idx, &self.state.repos) => {
+                Msg::Done { gen, idx, bundle, result } if idx_ok(gen, idx, &self.state.repos) => {
                     let name = repos()[idx].name;
                     match result {
                         Ok(ver) => {
@@ -354,12 +359,13 @@ impl Launcher {
                     done_seen = true;
                 }
                 Msg::Icon {
+                    gen,
                     idx,
                     width,
                     height,
                     uv,
                     rgba,
-                } if idx < self.icons.len() => {
+                } if gen == cur_gen && idx < self.icons.len() => {
                     let image = egui::ColorImage::from_rgba_unmultiplied(
                         [width as usize, height as usize],
                         &rgba,
@@ -372,7 +378,7 @@ impl Launcher {
                     self.icons[idx] = Some(texture);
                     self.icon_uv[idx] = uv;
                 }
-                Msg::Versions { idx, result } => {
+                Msg::Versions { gen, idx, result } if gen == cur_gen => {
                     if let Some(picker) = self.picker.as_mut() {
                         if picker.idx == idx {
                             picker.loading = false;
@@ -538,7 +544,8 @@ impl Launcher {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_nanos())
                 .unwrap_or(0);
-            let file = dir.join(format!("self-{stamp}-{}", asset.name));
+            let safe_name = install::sanitize_filename(&asset.name);
+            let file = dir.join(format!("self-{stamp}-{safe_name}"));
             let mut urls = vec![asset.url.clone()];
             if asset.browser_url != asset.url {
                 urls.push(asset.browser_url.clone());
@@ -642,6 +649,7 @@ impl Launcher {
         self.state.status = format!("正在下载 {}…", repos()[idx].name);
         let tx = self.tx.clone();
         let ctx = self.ctx.clone();
+        let gen = self.generation;
         let bundle = self.bundle_name(idx);
         let install_dir = self.settings.install_dir.clone();
         let preserve_name = !catalog::is_builtin(repos()[idx].slug);
@@ -657,7 +665,8 @@ impl Launcher {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_nanos())
                 .unwrap_or(0);
-            let file = dir.join(format!("{idx}-{stamp}-{}", asset.name));
+            let safe_name = install::sanitize_filename(&asset.name);
+            let file = dir.join(format!("{idx}-{stamp}-{safe_name}"));
             let _ = std::fs::remove_file(&file);
             // The API's link first, the browser link as a second chance.
             let mut urls = vec![asset.url.clone()];
@@ -670,12 +679,12 @@ impl Launcher {
                 token.as_deref(),
                 &cancel,
                 |done, total| {
-                    let _ = tx.send(Msg::Progress { idx, done, total });
+                    let _ = tx.send(Msg::Progress { gen, idx, done, total });
                     ctx.request_repaint();
                 },
             )
             .and_then(|_| {
-                let _ = tx.send(Msg::Installing { idx });
+                let _ = tx.send(Msg::Installing { gen, idx });
                 ctx.request_repaint();
                 install::install_asset(&file, asset.kind, &bundle, &install_dir, preserve_name)
             });
@@ -688,6 +697,7 @@ impl Launcher {
                 Err(e) => (None, Err(e)),
             };
             let _ = tx.send(Msg::Done {
+                gen,
                 idx,
                 bundle: actual_bundle,
                 result,
@@ -708,7 +718,7 @@ impl Launcher {
     /// Show the repository's page in the browser.
     pub(crate) fn open_repo_page(&mut self, idx: usize) {
         let url = format!("https://github.com/{}", repos()[idx].slug);
-        let _ = std::process::Command::new("open").arg(&url).spawn();
+        let _ = open_https_url(&url);
         self.state.status = format!("已在浏览器打开 {}", repos()[idx].slug);
     }
 
@@ -758,9 +768,10 @@ impl Launcher {
         };
         let tx = self.tx.clone();
         let ctx = self.ctx.clone();
+        let gen = self.generation;
         std::thread::spawn(move || {
             let result = github::fetch_release_list(&slug, include_pre, token.as_deref());
-            let _ = tx.send(Msg::Versions { idx, result });
+            let _ = tx.send(Msg::Versions { gen, idx, result });
             ctx.request_repaint();
         });
     }

@@ -10,22 +10,127 @@ use serde_json::Value;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::OnceLock;
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 pub const UA: &str = concat!("GitupLauncher/", env!("CARGO_PKG_VERSION"));
 
-static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+struct CachedAgent {
+    proxy: Option<String>,
+    checked_at: Instant,
+    agent: ureq::Agent,
+}
 
-/// One shared agent per process to reuse keep-alive connections.
-fn agent() -> &'static ureq::Agent {
-    AGENT.get_or_init(|| {
-        ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(15))
-            .timeout_read(Duration::from_secs(30))
-            .try_proxy_from_env(true)
-            .build()
-    })
+static AGENT: Mutex<Option<CachedAgent>> = Mutex::new(None);
+
+/// Parse macOS `scutil --proxy` output for an enabled HTTP/HTTPS proxy URL.
+fn parse_system_proxy(output: &str) -> Option<String> {
+    let mut https_on = false;
+    let mut https_host = String::new();
+    let mut https_port = String::new();
+    let mut http_on = false;
+    let mut http_host = String::new();
+    let mut http_port = String::new();
+    for line in output.lines() {
+        let Some((k, v)) = line.split_once(':') else {
+            continue;
+        };
+        let k = k.trim();
+        let v = v.trim();
+        match k {
+            "HTTPSEnable" => https_on = v == "1",
+            "HTTPSProxy" => https_host = v.to_string(),
+            "HTTPSPort" => https_port = v.to_string(),
+            "HTTPEnable" => http_on = v == "1",
+            "HTTPProxy" => http_host = v.to_string(),
+            "HTTPPort" => http_port = v.to_string(),
+            _ => {}
+        }
+    }
+    if https_on && !https_host.is_empty() && !https_port.is_empty() {
+        return Some(format!("http://{https_host}:{https_port}"));
+    }
+    if http_on && !http_host.is_empty() && !http_port.is_empty() {
+        return Some(format!("http://{http_host}:{http_port}"));
+    }
+    None
+}
+
+/// Resolve proxy URL from environment variables first, then macOS system proxy
+/// settings so GUI launches automatically inherit system HTTP/HTTPS proxies.
+fn resolve_proxy() -> Option<String> {
+    for key in [
+        "HTTPS_PROXY",
+        "https_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+    ] {
+        if let Ok(val) = std::env::var(key) {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(out) = std::process::Command::new("/usr/sbin/scutil")
+            .arg("--proxy")
+            .output()
+        {
+            if out.status.success() {
+                let text = String::from_utf8_lossy(&out.stdout);
+                if let Some(proxy) = parse_system_proxy(&text) {
+                    return Some(proxy);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn build_agent(proxy: Option<&str>, redirects: Option<u32>) -> ureq::Agent {
+    let mut builder = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(15))
+        .timeout_read(Duration::from_secs(30));
+    if let Some(r) = redirects {
+        builder = builder.redirects(r);
+    }
+    if let Some(p) = proxy {
+        if let Ok(parsed) = ureq::Proxy::new(p) {
+            builder = builder.proxy(parsed);
+        }
+    } else {
+        builder = builder.try_proxy_from_env(true);
+    }
+    builder.build()
+}
+
+/// Shared keep-alive agent that refreshes automatically if the macOS system
+/// proxy changes (re-checked at most once every 5 seconds).
+fn agent() -> ureq::Agent {
+    let mut guard = AGENT.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(cached) = guard.as_ref() {
+        if cached.checked_at.elapsed() < Duration::from_secs(5) {
+            return cached.agent.clone();
+        }
+    }
+    let current_proxy = resolve_proxy();
+    if let Some(cached) = guard.as_mut() {
+        if cached.proxy == current_proxy {
+            cached.checked_at = Instant::now();
+            return cached.agent.clone();
+        }
+    }
+    let fresh = build_agent(current_proxy.as_deref(), None);
+    *guard = Some(CachedAgent {
+        proxy: current_proxy,
+        checked_at: Instant::now(),
+        agent: fresh.clone(),
+    });
+    fresh
 }
 
 /// Prefer a user-configured token from Settings, falling back to `GITHUB_TOKEN`.
@@ -479,6 +584,11 @@ pub fn download_file(
     Err(last)
 }
 
+/// True only for GitHub REST API endpoints that should receive the user's token.
+fn is_github_api_url(url: &str) -> bool {
+    url.starts_with("https://api.github.com/")
+}
+
 fn download_one(
     url: &str,
     dest: &Path,
@@ -486,14 +596,48 @@ fn download_one(
     cancel: &AtomicBool,
     progress: &impl Fn(u64, u64),
 ) -> Result<(), String> {
-    let mut req = agent()
-        .get(url)
-        .set("User-Agent", UA)
-        .set("Accept", "application/octet-stream");
-    if let Some(t) = effective_token(token) {
-        req = req.set("Authorization", &format!("Bearer {t}"));
+    if !url.starts_with("https://") {
+        return Err("拒绝使用非 HTTPS 下载地址".to_string());
     }
-    let resp = req.call().map_err(|e| format!("{e}"))?;
+    // Never forward the GitHub Bearer token to non-API hosts (e.g. S3/CDN
+    // presigned URLs or browser download URLs): resolve the API 302 redirect
+    // manually without auto-redirect, then fetch the file URL anonymously.
+    let resp = if is_github_api_url(url) {
+        let proxy = resolve_proxy();
+        let no_redirect = build_agent(proxy.as_deref(), Some(0));
+        let mut req = no_redirect
+            .get(url)
+            .set("User-Agent", UA)
+            .set("Accept", "application/octet-stream");
+        if let Some(t) = effective_token(token) {
+            req = req.set("Authorization", &format!("Bearer {t}"));
+        }
+        let first = req.call().map_err(|e| format!("{e}"))?;
+        if (300..400).contains(&first.status()) {
+            let loc = first
+                .header("Location")
+                .ok_or_else(|| "下载重定向缺少目标地址".to_string())?
+                .to_string();
+            if !loc.starts_with("https://") {
+                return Err("拒绝重定向至非 HTTPS 地址".to_string());
+            }
+            agent()
+                .get(&loc)
+                .set("User-Agent", UA)
+                .set("Accept", "application/octet-stream")
+                .call()
+                .map_err(|e| format!("{e}"))?
+        } else {
+            first
+        }
+    } else {
+        agent()
+            .get(url)
+            .set("User-Agent", UA)
+            .set("Accept", "application/octet-stream")
+            .call()
+            .map_err(|e| format!("{e}"))?
+    };
     let total: u64 = resp
         .header("Content-Length")
         .and_then(|s| s.parse().ok())

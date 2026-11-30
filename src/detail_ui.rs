@@ -5,7 +5,7 @@ use crate::github;
 use crate::state::{FetchState, JobPhase};
 use crate::theme::*;
 use crate::version;
-use crate::widgets::{action_button, line, measure, primary_button};
+use crate::widgets::{action_button, line, measure, open_https_url, primary_button};
 use crate::{Launcher, Page, DETAIL_MARGIN, RIGHT_GUTTER};
 use eframe::egui::{self, pos2, vec2, Align2, Rect, Sense, Stroke, StrokeKind, Ui};
 
@@ -113,10 +113,10 @@ impl Launcher {
     /// write-up lives.
     pub(crate) fn open_notes(&mut self, idx: usize) {
         let url = match self.state.release(idx) {
-            Some(rel) if !rel.html_url.is_empty() => rel.html_url.clone(),
+            Some(rel) if rel.html_url.starts_with("https://") => rel.html_url.clone(),
             _ => format!("https://github.com/{}/releases", repos()[idx].slug),
         };
-        let _ = std::process::Command::new("open").arg(url).spawn();
+        let _ = open_https_url(&url);
         self.state.status = format!("已在浏览器打开 {} 的更新说明", repos()[idx].name);
     }
 
@@ -349,7 +349,7 @@ impl Launcher {
                         Sense::click(),
                     );
                     if resp.clicked() {
-                        let _ = std::process::Command::new("open").arg(url).spawn();
+                        let _ = open_https_url(url);
                         self.state.status = format!("已在浏览器打开 {}", app.name);
                     }
                 }
@@ -518,13 +518,9 @@ impl Launcher {
                     }
                     cy += gh + 14.0;
                 }
-                if changes.len() > 6 {
+                if changes.len() > 6 && !self.detail_expanded {
                     let hidden = changes.len() - shown.len();
-                    let entry_text: &str = if self.detail_expanded {
-                        "完整更新日志"
-                    } else {
-                        &format!("▸ 显示另外 {hidden} 项更改")
-                    };
+                    let entry_text = format!("▸ 显示另外 {hidden} 项更改");
                     if draw {
                         let r = Rect::from_min_size(
                             pos2(left + 12.0, at(cy)),
@@ -533,7 +529,7 @@ impl Launcher {
                         painter.text(
                             pos2(r.min.x, r.center().y),
                             Align2::LEFT_CENTER,
-                            entry_text,
+                            &entry_text,
                             text(13.0),
                             p.accent,
                         );
@@ -544,20 +540,18 @@ impl Launcher {
                                 ui.scope_id().with(("dexpander", app.id)),
                                 Sense::click(),
                             );
+                            if resp.hovered() {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
                             if resp.clicked() {
-                                if self.detail_expanded {
-                                    if !url.is_empty() {
-                                        let _ =
-                                            std::process::Command::new("open").arg(url).spawn();
-                                    }
-                                } else {
-                                    self.detail_expanded = true;
-                                }
+                                self.detail_expanded = true;
                             }
                         }
                     }
                     cy += 30.0;
-                    if self.detail_expanded && draw {
+                }
+                if url.starts_with("https://") {
+                    if draw {
                         let r = Rect::from_min_size(
                             pos2(left + 12.0, at(cy)),
                             vec2(260.0, 22.0),
@@ -576,34 +570,12 @@ impl Launcher {
                                 ui.scope_id().with(("dchangelog", app.id)),
                                 Sense::click(),
                             );
-                            if resp.clicked() && !url.is_empty() {
-                                let _ =
-                                    std::process::Command::new("open").arg(url).spawn();
+                            if resp.hovered() {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                             }
-                        }
-                    }
-                    cy += if self.detail_expanded { 30.0 } else { 0.0 };
-                } else if draw && !url.is_empty() {
-                    painter.text(
-                        pos2(left + 12.0, at(cy + 11.0)),
-                        Align2::LEFT_CENTER,
-                        "完整更新日志",
-                        text(13.0),
-                        p.accent,
-                    );
-                    let r = Rect::from_min_size(
-                        pos2(left + 12.0, at(cy)),
-                        vec2(260.0, 22.0),
-                    );
-                    let hit = r.intersect(band);
-                    if hit.is_positive() {
-                        let resp = ui.interact(
-                            hit,
-                            ui.scope_id().with(("dchangelog", app.id)),
-                            Sense::click(),
-                        );
-                        if resp.clicked() {
-                            let _ = std::process::Command::new("open").arg(url).spawn();
+                            if resp.clicked() {
+                                let _ = open_https_url(url);
+                            }
                         }
                     }
                     cy += 30.0;

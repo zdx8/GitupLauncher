@@ -55,7 +55,16 @@ impl Launcher {
             bar,
             p,
         ) {
-            std::process::exit(0);
+            // Cancel in-flight downloads before closing the window gracefully.
+            for repo in &self.state.repos {
+                if let Some(job) = &repo.job {
+                    job.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+            }
+            if let SelfUpdateState::Downloading { cancel, .. } = &self.self_update {
+                cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
 
         let done_rect = Rect::from_min_size(pos2(right - 104.0, mid_y - 16.0), vec2(104.0, 32.0));
@@ -469,11 +478,14 @@ impl Launcher {
                 ) {
                     if key == "auto_check" {
                         self.settings.auto_check = !self.settings.auto_check;
+                        state::save_settings(&self.settings);
                     } else {
                         self.settings.include_pre = !self.settings.include_pre;
                         self.etags.clear();
+                        crate::cache::save_etags(&self.etags);
+                        state::save_settings(&self.settings);
+                        self.spawn_meta_fetch_all();
                     }
-                    state::save_settings(&self.settings);
                 }
                 cy += 46.0;
             }

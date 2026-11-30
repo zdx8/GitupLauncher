@@ -31,9 +31,7 @@ xattr -dr com.apple.quarantine "/Applications/Gitup Launcher.app"
 
 ## 默认关注的仓库
 
-- zdx8/NetScope-macOS · zdx8/iTelly-macOS · zdx8/MediaCurator-macOS
-- zdx8/SyncEngine-macOS · zdx8/DataCopier-macOS · zdx8/FTPServer-macOS
-- hety0211/lumen-raw · JamesQiu2005/SpektraLab
+- zdx8/AppVault · zdx8/GitupLauncher · zdx8/NetScope
 
 更多仓库可以用工具栏的 **添加订阅** 加进来：粘贴一个 `owner/repo` 或完整的
 GitHub 链接，或者点 **批量添加** 一次一行地填。订阅也可以在设置页里删掉。
@@ -64,7 +62,7 @@ GitHub 链接，或者点 **批量添加** 一次一行地填。订阅也可以�
 
 ## 自我更新
 
-启动器也从 `zdx8/GitupLauncher-macOS` 读自己的发布。发了新版本后顶栏会提示：
+启动器也从 `zdx8/GitupLauncher` 读自己的发布。发了新版本后顶栏会提示：
 下载在后台跑，新包先落在旧包旁边，等当前进程退出后由一个小的辅助脚本换上去
 并重新打开应用。应用还在运行时不会替换任何东西，拷贝失败则回滚到上一个包。
 

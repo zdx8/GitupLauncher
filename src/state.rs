@@ -65,18 +65,22 @@ pub struct RepoState {
 /// What the worker threads tell the window.
 pub enum Msg {
     Meta {
+        gen: u64,
         idx: usize,
         result: Result<ReleaseFetch, String>,
     },
     Progress {
+        gen: u64,
         idx: usize,
         done: u64,
         total: u64,
     },
     Installing {
+        gen: u64,
         idx: usize,
     },
     Done {
+        gen: u64,
         idx: usize,
         /// The actual `.app` bundle stem installed (recorded for custom repos).
         bundle: Option<String>,
@@ -86,6 +90,7 @@ pub enum Msg {
     },
     /// The whole release list for the version chooser.
     Versions {
+        gen: u64,
         idx: usize,
         result: Result<Vec<crate::github::ReleaseInfo>, String>,
     },
@@ -93,6 +98,7 @@ pub enum Msg {
     Description { slug: String, text: String },
     /// An app's own icon, decoded off the window's thread.
     Icon {
+        gen: u64,
         idx: usize,
         width: u32,
         height: u32,
@@ -357,14 +363,23 @@ impl Default for Settings {
     }
 }
 
-fn settings_path() -> std::path::PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
-    std::path::PathBuf::from(home)
-        .join("Library/Application Support/GitupLauncher/settings.json")
+fn settings_path() -> Option<std::path::PathBuf> {
+    let home = std::env::var("HOME").ok()?;
+    let trimmed = home.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(
+        std::path::PathBuf::from(trimmed)
+            .join("Library/Application Support/GitupLauncher/settings.json"),
+    )
 }
 
 pub fn load_settings() -> Settings {
-    let Ok(text) = std::fs::read_to_string(settings_path()) else {
+    let Some(path) = settings_path() else {
+        return Settings::default();
+    };
+    let Ok(text) = std::fs::read_to_string(path) else {
         return Settings::default();
     };
     let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else {
@@ -418,9 +433,14 @@ pub fn load_settings() -> Settings {
 }
 
 pub fn save_settings(settings: &Settings) {
-    let path = settings_path();
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
+    let Some(path) = settings_path() else {
+        return;
+    };
+    let Some(dir) = path.parent() else {
+        return;
+    };
+    if std::fs::create_dir_all(dir).is_err() {
+        return;
     }
     let v = serde_json::json!({
         "theme": settings.theme.name(),
@@ -433,10 +453,24 @@ pub fn save_settings(settings: &Settings) {
         "disabled": settings.disabled,
         "custom": settings.custom,
     });
-    let _ = std::fs::write(&path, serde_json::to_string_pretty(&v).unwrap_or_default());
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    let payload = serde_json::to_string_pretty(&v).unwrap_or_default();
+    let tmp = dir.join(format!(".settings.json.tmp.{}", std::process::id()));
+    let write_ok = {
+        use std::io::Write;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.create(true).write(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        opts.open(&tmp)
+            .and_then(|mut f| f.write_all(payload.as_bytes()))
+            .is_ok()
+    };
+    if write_ok {
+        let _ = std::fs::rename(&tmp, &path);
+    } else {
+        let _ = std::fs::remove_file(&tmp);
     }
 }

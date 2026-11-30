@@ -3,6 +3,7 @@
 use crate::catalog::repos;
 use crate::state::SortBy;
 use crate::theme::*;
+use crate::widgets::open_https_url;
 use crate::{action_button, line, measure, primary_button, sort_option_label, Launcher, MARGIN};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, Rect, Sense, Stroke, StrokeKind, TextEdit, Ui};
 
@@ -81,11 +82,11 @@ impl Launcher {
                     "notes" => self.open_notes(idx),
                     "repo" => {
                         let url = format!("https://github.com/{}", app.slug);
-                        let _ = std::process::Command::new("open").arg(url).spawn();
+                        let _ = open_https_url(&url);
                     }
                     "all" => {
                         let url = format!("https://github.com/{}/releases", app.slug);
-                        let _ = std::process::Command::new("open").arg(url).spawn();
+                        let _ = open_https_url(&url);
                     }
                     "uninstall" => self.uninstall(idx),
                     "unsub" => self.delete_subscription(idx),
