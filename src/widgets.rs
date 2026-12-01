@@ -47,14 +47,17 @@ pub(crate) fn action_button(
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
     }
-    if hovered {
-        painter.rect_filled(rect, radius(5), p.surface);
-    }
+    let fill = if hovered {
+        Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), 22)
+    } else {
+        p.surface
+    };
+    painter.rect_filled(rect, radius(6), fill);
     painter.rect_stroke(
         rect,
-        radius(5),
+        radius(6),
         if hovered {
-            Stroke::new(1.5, p.accent)
+            Stroke::new(1.3, p.accent)
         } else {
             line(p.border)
         },
@@ -66,6 +69,64 @@ pub(crate) fn action_button(
         caption,
         text(size),
         if hovered { p.accent } else { p.text },
+    );
+    clicked
+}
+
+/// A soft accent-tinted button used for primary-adjacent actions like 安装,
+/// creating a clear middle tier between 打开 (surface) and 更新 (solid).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn tinted_button(
+    ui: &mut Ui,
+    painter: &egui::Painter,
+    rect: Rect,
+    id: egui::Id,
+    caption: &str,
+    size: f32,
+    band: Rect,
+    p: &Palette,
+) -> bool {
+    let hit = rect.intersect(band);
+    let mut hovered = false;
+    let mut clicked = false;
+    if hit.is_positive() {
+        let resp = ui.interact(hit, id, Sense::click());
+        hovered = resp.hovered();
+        clicked = resp.clicked();
+        if hovered {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+    }
+    painter.rect_filled(
+        rect,
+        radius(6),
+        Color32::from_rgba_unmultiplied(
+            p.accent.r(),
+            p.accent.g(),
+            p.accent.b(),
+            if hovered { 44 } else { 24 },
+        ),
+    );
+    painter.rect_stroke(
+        rect,
+        radius(6),
+        Stroke::new(
+            if hovered { 1.3 } else { 1.0 },
+            Color32::from_rgba_unmultiplied(
+                p.accent.r(),
+                p.accent.g(),
+                p.accent.b(),
+                if hovered { 220 } else { 100 },
+            ),
+        ),
+        StrokeKind::Middle,
+    );
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        caption,
+        text(size),
+        p.accent,
     );
     clicked
 }
@@ -103,7 +164,7 @@ pub(crate) fn primary_button(
     };
     painter.rect_filled(
         rect,
-        radius(5),
+        radius(6),
         if hovered { lighten(p.accent) } else { p.accent },
     );
     painter.text(
@@ -191,6 +252,43 @@ pub(crate) fn clipboard_text() -> Option<String> {
         None
     } else {
         Some(trimmed)
+    }
+}
+
+/// Write UTF-8 text to the macOS clipboard via `pbcopy` with a short timeout
+/// so an unresponsive pasteboard daemon can never stall the UI thread.
+pub(crate) fn set_clipboard_text(text: &str) -> bool {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let Ok(mut child) = Command::new("pbcopy")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        if stdin.write_all(text.as_bytes()).is_err() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return false;
+        }
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) => {
+                if std::time::Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return false;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(_) => return false,
+        }
     }
 }
 

@@ -4,7 +4,10 @@ use crate::catalog::repos;
 use crate::state::SortBy;
 use crate::theme::*;
 use crate::widgets::open_https_url;
-use crate::{action_button, line, measure, primary_button, sort_option_label, Launcher, MARGIN};
+use crate::{
+    action_button, line, measure, primary_button, sort_option_label, ConfirmAction, Launcher,
+    MARGIN,
+};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, Rect, Sense, Stroke, StrokeKind, TextEdit, Ui};
 
 impl Launcher {
@@ -25,13 +28,16 @@ impl Launcher {
         items.push(("更新说明", "notes"));
         items.push(("所有版本", "all"));
         items.push(("选择版本", "versions"));
+        if installed {
+            items.push(("在 Finder 中显示", "finder"));
+        }
         items.push(("", "sep"));
         if installed {
             items.push(("卸载软件", "uninstall"));
         }
         items.push(("删除订阅", "unsub"));
 
-        let w = 168.0;
+        let w = 178.0;
         let row_h = 34.0;
         let sep_h = 15.0;
         let h: f32 = items
@@ -56,8 +62,15 @@ impl Launcher {
                 return;
             }
         }
-        painter.rect_filled(rect, radius(6), p.surface);
-        painter.rect_stroke(rect, radius(6), line(p.border), StrokeKind::Middle);
+        for (spread, alpha) in [(7.0f32, 22u8), (3.0, 34)] {
+            painter.rect_filled(
+                rect.translate(vec2(0.0, 4.0)).expand(spread),
+                radius(12),
+                Color32::from_black_alpha(alpha),
+            );
+        }
+        painter.rect_filled(rect, radius(8), p.surface);
+        painter.rect_stroke(rect, radius(8), line(p.border), StrokeKind::Middle);
 
         let mut y = rect.min.y;
         for (i, (label, action)) in items.iter().enumerate() {
@@ -70,11 +83,17 @@ impl Launcher {
                 y += sep_h;
                 continue;
             }
+            let danger = matches!(*action, "uninstall" | "unsub");
             let row = Rect::from_min_max(pos2(rect.min.x, y), pos2(rect.max.x, y + row_h));
             let resp = ui.interact(row, egui::Id::unique(("menu", app.id, i)), Sense::click());
             if resp.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                painter.rect_filled(row.shrink(2.0), radius(4), p.border);
+                let hover_fill = if danger {
+                    Color32::from_rgba_unmultiplied(p.danger.r(), p.danger.g(), p.danger.b(), 32)
+                } else {
+                    p.border
+                };
+                painter.rect_filled(row.shrink(3.0), radius(5), hover_fill);
             }
             if resp.clicked() {
                 match *action {
@@ -88,20 +107,35 @@ impl Launcher {
                         let url = format!("https://github.com/{}/releases", app.slug);
                         let _ = open_https_url(&url);
                     }
-                    "uninstall" => self.uninstall(idx),
-                    "unsub" => self.delete_subscription(idx),
+                    "finder" => self.reveal_in_finder(idx),
+                    "uninstall" => self.confirm = Some(ConfirmAction::Uninstall(idx)),
+                    "unsub" => self.confirm = Some(ConfirmAction::Unsubscribe(idx)),
                     _ => {}
                 }
                 if action != &"versions" {
                     self.menu_for = None;
                 }
             }
+            let fg = if danger { p.danger } else { p.text };
+            let icon_color = if danger {
+                p.danger
+            } else if resp.hovered() {
+                p.text
+            } else {
+                p.muted
+            };
+            menu_icon(
+                painter,
+                Rect::from_center_size(pos2(row.min.x + 18.0, row.center().y), vec2(13.0, 13.0)),
+                action,
+                icon_color,
+            );
             painter.text(
-                pos2(row.min.x + 14.0, row.center().y),
+                pos2(row.min.x + 34.0, row.center().y),
                 Align2::LEFT_CENTER,
                 *label,
                 text(13.5),
-                p.text,
+                fg,
             );
             y += row_h;
         }
@@ -391,17 +425,24 @@ impl Launcher {
         };
         let idx = picker.idx;
         let name = repos()[idx].name;
-        ui.interact(full, egui::Id::unique("picker-scrim"), Sense::click());
+        let scrim = ui.interact(full, egui::Id::unique("picker-scrim"), Sense::click());
         ui.painter()
-            .rect_filled(full, 0, Color32::from_black_alpha(140));
+            .rect_filled(full, 0, Color32::from_black_alpha(150));
 
         let w = 560.0;
         let panel_h = 268.0;
         let rect = Rect::from_center_size(full.center(), vec2(w, panel_h));
         let painter = ui.painter().clone();
         let painter = &painter;
-        painter.rect_filled(rect, radius(8), p.bg);
-        painter.rect_stroke(rect, radius(8), line(p.border), StrokeKind::Middle);
+        for (spread, alpha) in [(10.0f32, 18u8), (5.0, 26)] {
+            painter.rect_filled(
+                rect.translate(vec2(0.0, 6.0)).expand(spread),
+                radius(18),
+                Color32::from_black_alpha(alpha),
+            );
+        }
+        painter.rect_filled(rect, radius(12), p.bg);
+        painter.rect_stroke(rect, radius(12), line(p.border), StrokeKind::Middle);
 
         painter.text(
             pos2(rect.min.x + 28.0, rect.min.y + 34.0),
@@ -453,6 +494,9 @@ impl Launcher {
             p.muted,
         );
         let resp = ui.interact(field, egui::Id::unique("picker-field"), Sense::click());
+        if resp.hovered() && !picker.list.is_empty() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
         if resp.clicked() && !picker.list.is_empty() {
             picker.open = !picker.open;
         }
@@ -460,25 +504,32 @@ impl Launcher {
             let rows = picker.list.len().min(6);
             let list_h = rows as f32 * 36.0;
             let list = Rect::from_min_size(
-                pos2(field.min.x, field.max.y + 2.0),
+                pos2(field.min.x, field.max.y + 4.0),
                 vec2(field.width(), list_h),
             );
-            painter.rect_filled(list, radius(6), p.surface);
-            painter.rect_stroke(list, radius(6), line(p.border), StrokeKind::Middle);
+            for (spread, alpha) in [(6.0f32, 20u8), (3.0, 32)] {
+                painter.rect_filled(
+                    list.translate(vec2(0.0, 4.0)).expand(spread),
+                    radius(12),
+                    Color32::from_black_alpha(alpha),
+                );
+            }
+            painter.rect_filled(list, radius(8), p.surface);
+            painter.rect_stroke(list, radius(8), line(p.border), StrokeKind::Middle);
             for (i, rel) in picker.list.iter().take(rows).enumerate() {
                 let row = Rect::from_min_size(
                     pos2(list.min.x, list.min.y + i as f32 * 36.0),
                     vec2(list.width(), 36.0),
                 );
-                let hovered =
-                    row.contains(ui.input(|i| i.pointer.hover_pos().unwrap_or_default()));
-                if hovered {
-                    painter.rect_filled(row, 0, p.border);
+                let hit = ui.interact(row, egui::Id::unique(("picker-row", i)), Sense::click());
+                if hit.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    painter.rect_filled(row.shrink(3.0), radius(5), p.border);
                 }
                 if i == picker.chosen {
                     painter.rect_filled(
-                        Rect::from_min_size(row.min, vec2(3.0, row.height())),
-                        0,
+                        Rect::from_min_size(pos2(row.min.x + 3.0, row.min.y + 6.0), vec2(3.0, row.height() - 12.0)),
+                        radius(2),
                         p.accent,
                     );
                 }
@@ -495,7 +546,6 @@ impl Launcher {
                     text(13.5),
                     if rel.asset.is_some() { p.text } else { p.faint },
                 );
-                let hit = ui.interact(row, egui::Id::unique(("picker-row", i)), Sense::click());
                 if hit.clicked() {
                     picker.chosen = i;
                     picker.open = false;
@@ -582,6 +632,14 @@ impl Launcher {
                 p.faint,
             );
         }
+        if scrim.clicked() {
+            let inside = ui
+                .input(|i| i.pointer.interact_pos())
+                .is_some_and(|at| rect.contains(at));
+            if !inside {
+                self.picker = None;
+            }
+        }
     }
 
     /// The sort dropdown, drawn on top of the cards.
@@ -601,8 +659,15 @@ impl Launcher {
                 return;
             }
         }
-        painter.rect_filled(list_rect, radius(6), p.surface);
-        painter.rect_stroke(list_rect, radius(6), line(p.border), StrokeKind::Middle);
+        for (spread, alpha) in [(6.0f32, 20u8), (3.0, 32)] {
+            painter.rect_filled(
+                list_rect.translate(vec2(0.0, 4.0)).expand(spread),
+                radius(12),
+                Color32::from_black_alpha(alpha),
+            );
+        }
+        painter.rect_filled(list_rect, radius(8), p.surface);
+        painter.rect_stroke(list_rect, radius(8), line(p.border), StrokeKind::Middle);
         for (i, option) in [SortBy::Name, SortBy::Updated].iter().enumerate() {
             let row = Rect::from_min_max(
                 pos2(list_rect.min.x, list_rect.min.y + i as f32 * 28.0),
@@ -611,14 +676,17 @@ impl Launcher {
             let resp = ui.interact(row, ui.scope_id().with(("sort", i)), Sense::click());
             if resp.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                painter.rect_filled(row.shrink(2.0), radius(4), p.border);
+                painter.rect_filled(row.shrink(3.0), radius(5), p.border);
             }
             if resp.clicked() {
                 chosen = *option;
                 self.sort_open = false;
             }
+            if chosen == *option {
+                painter.circle_filled(pos2(row.min.x + 10.0, row.center().y), 2.5, p.accent);
+            }
             painter.text(
-                pos2(row.min.x + 10.0, row.center().y),
+                pos2(row.min.x + 20.0, row.center().y),
                 Align2::LEFT_CENTER,
                 sort_option_label(*option),
                 text(12.5),
@@ -626,5 +694,120 @@ impl Launcher {
             );
         }
         self.state.sort = chosen;
+    }
+
+    /// Lightweight confirmation dialog before destructive actions (uninstall / unsubscribe).
+    pub(crate) fn draw_confirm(&mut self, ui: &mut Ui, full: Rect, p: &Palette) {
+        let Some(action) = self.confirm else {
+            return;
+        };
+        let (idx, title, desc, ok_label) = match action {
+            ConfirmAction::Uninstall(i) => {
+                let name = repos().get(i).map(|r| r.name).unwrap_or("该应用");
+                (
+                    i,
+                    format!("卸载 {name}？"),
+                    "应用将被移入废纸篓，订阅保留，随时可以重新安装。",
+                    "确认卸载",
+                )
+            }
+            ConfirmAction::Unsubscribe(i) => {
+                let name = repos().get(i).map(|r| r.name).unwrap_or("该仓库");
+                (
+                    i,
+                    format!("删除订阅 {name}？"),
+                    "将从订阅列表中移除该仓库，本机已安装的应用不会被删除。",
+                    "确认删除",
+                )
+            }
+        };
+        if idx >= repos().len() {
+            self.confirm = None;
+            return;
+        }
+        let scrim = ui.interact(full, egui::Id::unique("confirm-scrim"), Sense::click());
+        ui.painter()
+            .rect_filled(full, 0, Color32::from_black_alpha(150));
+
+        let rect = Rect::from_center_size(full.center(), vec2(430.0, 174.0));
+        let painter = ui.painter().clone();
+        let painter = &painter;
+        for (spread, alpha) in [(10.0f32, 18u8), (5.0, 26)] {
+            painter.rect_filled(
+                rect.translate(vec2(0.0, 6.0)).expand(spread),
+                radius(18),
+                Color32::from_black_alpha(alpha),
+            );
+        }
+        painter.rect_filled(rect, radius(12), p.bg);
+        painter.rect_stroke(rect, radius(12), line(p.border), StrokeKind::Middle);
+
+        painter.text(
+            pos2(rect.min.x + 26.0, rect.min.y + 38.0),
+            Align2::LEFT_CENTER,
+            title,
+            display(19.0),
+            p.text,
+        );
+        let galley = painter.layout(desc.to_string(), text(13.0), p.muted, rect.width() - 52.0);
+        painter.galley(pos2(rect.min.x + 26.0, rect.min.y + 64.0), galley, p.muted);
+
+        let btn_y = rect.max.y - 54.0;
+        let ok_rect = Rect::from_min_size(pos2(rect.max.x - 26.0 - 108.0, btn_y), vec2(108.0, 34.0));
+        let cancel_rect = Rect::from_min_size(pos2(ok_rect.min.x - 10.0 - 88.0, btn_y), vec2(88.0, 34.0));
+
+        if action_button(
+            ui,
+            painter,
+            cancel_rect,
+            egui::Id::unique("confirm-cancel"),
+            "取消",
+            13.0,
+            full,
+            p,
+        ) {
+            self.confirm = None;
+            return;
+        }
+
+        let ok_resp = ui.interact(ok_rect, egui::Id::unique("confirm-ok"), Sense::click());
+        let ok_over = ok_resp.hovered();
+        if ok_over {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        let ok_fill = if ok_over {
+            Color32::from_rgb(
+                p.danger.r().saturating_add(18),
+                p.danger.g().saturating_add(18),
+                p.danger.b().saturating_add(18),
+            )
+        } else {
+            p.danger
+        };
+        painter.rect_filled(ok_rect, radius(6), ok_fill);
+        painter.text(
+            ok_rect.center(),
+            Align2::CENTER_CENTER,
+            ok_label,
+            text(13.0),
+            p.bg,
+        );
+        if ok_resp.clicked() {
+            self.confirm = None;
+            match action {
+                ConfirmAction::Uninstall(i) => self.uninstall(i),
+                ConfirmAction::Unsubscribe(i) => self.delete_subscription(i),
+            }
+            return;
+        }
+
+        if scrim.clicked() {
+            let inside = ui
+                .input(|i| i.pointer.interact_pos())
+                .is_some_and(|at| rect.contains(at));
+            if !inside {
+                self.confirm = None;
+            }
+        }
     }
 }

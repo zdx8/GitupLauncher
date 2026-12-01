@@ -85,13 +85,8 @@ impl Launcher {
     /// Two-pass layout for the settings content (measure pass + draw pass).
     fn settings_pass(&mut self, ui: &mut Ui, band: Rect, p: &Palette, draw: bool) -> f32 {
         let painter = ui.painter().with_clip_rect(band);
-        let dark = p.bg.r() < 128;
-        let card_bg = if dark {
-            Color32::from_rgb(0x0C, 0x0D, 0x0F)
-        } else {
-            Color32::WHITE
-        };
-        let green = Color32::from_rgb(0x3D, 0xC9, 0x7A);
+        let card_bg = p.card;
+        let green = p.green;
 
         let left = band.min.x + DETAIL_MARGIN;
         let total_w = (band.width() - DETAIL_MARGIN - RIGHT_GUTTER).max(400.0);
@@ -779,10 +774,52 @@ impl Launcher {
             painter.rect_filled(cnt_pill, radius(9), p.search_fill);
             painter.text(cnt_pill.center(), Align2::CENTER_CENTER, &cnt_txt, label(10.5), p.muted);
 
+            let mut right_action_x = ix + inner_w;
+            if !active_indices.is_empty() {
+                let copy_cap = "复制清单";
+                let cpw = measure(ui, copy_cap, text(12.0)) + 12.0;
+                let copy_r =
+                    Rect::from_min_size(pos2(right_action_x - cpw, iy - 2.0), vec2(cpw, 20.0));
+                let hit = copy_r.intersect(band);
+                let mut over = false;
+                if hit.is_positive() {
+                    let resp =
+                        ui.interact(hit, egui::Id::unique("settings-copy-subs"), Sense::click());
+                    over = resp.hovered();
+                    if over {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    if resp.clicked() {
+                        let text_out = active_indices
+                            .iter()
+                            .map(|&i| format!("https://github.com/{}", list[i].slug))
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        if crate::widgets::set_clipboard_text(&text_out) {
+                            self.state.status = format!(
+                                "已复制 {} 个订阅仓库地址到剪贴板",
+                                active_indices.len()
+                            );
+                        } else {
+                            self.state.status = "写入剪贴板失败".to_string();
+                        }
+                    }
+                }
+                painter.text(
+                    pos2(copy_r.max.x, copy_r.center().y),
+                    Align2::RIGHT_CENTER,
+                    copy_cap,
+                    text(12.0),
+                    if over { p.accent } else { p.muted },
+                );
+                right_action_x = copy_r.min.x - 10.0;
+            }
+
             if removed_builtin {
                 let caption = "恢复默认仓库";
                 let rw = measure(ui, caption, text(12.0)) + 8.0;
-                let restore_r = Rect::from_min_size(pos2(ix + inner_w - rw, iy - 2.0), vec2(rw, 20.0));
+                let restore_r =
+                    Rect::from_min_size(pos2(right_action_x - rw, iy - 2.0), vec2(rw, 20.0));
                 let hit = restore_r.intersect(band);
                 let mut over = false;
                 if hit.is_positive() {

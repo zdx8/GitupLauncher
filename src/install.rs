@@ -316,6 +316,19 @@ pub fn open_app_for(bundle: &str, install_dir: &str, slug: Option<&str>) -> Resu
     run_with_timeout(Command::new("open").args(["-a", bundle]), timeout).map(|_| ())
 }
 
+/// Reveal the installed `.app` bundle in Finder (`open -R`).
+pub fn reveal_in_finder_for(
+    bundle: &str,
+    install_dir: &str,
+    slug: Option<&str>,
+) -> Result<(), String> {
+    let Some(app) = resolve_app(bundle, install_dir, slug) else {
+        return Err("没有在本机找到该应用".to_string());
+    };
+    let timeout = std::time::Duration::from_secs(3);
+    run_with_timeout(Command::new("open").arg("-R").arg(&app.path), timeout).map(|_| ())
+}
+
 /// Move the installed `<bundle>.app` to the Bin, using `slug` to disambiguate
 /// renamed bundles.
 pub fn uninstall_app_for(

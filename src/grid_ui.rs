@@ -6,11 +6,10 @@ use crate::theme::*;
 use crate::version;
 use crate::widgets::{
     action_button, clamp_two_lines, first_language, fit_text, grid_columns, line, measure,
-    primary_button,
+    primary_button, tinted_button,
 };
 use crate::{
-    Filter, Launcher, Page, CARD_GAP, CARD_H, MARGIN, RIGHT_GUTTER, SECTION_H, TILE, TOOLBAR_H,
-    TOPBAR_H,
+    Filter, Launcher, Page, CARD_GAP, CARD_H, MARGIN, RIGHT_GUTTER, SECTION_H, TILE,
 };
 use eframe::egui::{self, pos2, vec2, Align2, Color32, Rect, Sense, Stroke, StrokeKind, Ui};
 
@@ -28,6 +27,17 @@ impl Launcher {
         } else {
             let (r, g, b) = catalog::tile_color(repos()[idx].id);
             painter.rect_filled(tile, radius(corner), Color32::from_rgb(r, g, b));
+            let sheen = Rect::from_min_max(tile.min, pos2(tile.max.x, tile.center().y));
+            painter.rect_filled(
+                sheen,
+                egui::CornerRadius {
+                    nw: corner,
+                    ne: corner,
+                    sw: 0,
+                    se: 0,
+                },
+                Color32::from_rgba_unmultiplied(255, 255, 255, 22),
+            );
             let letter = repos()[idx].name.chars().next().unwrap_or('?');
             painter.text(
                 pos2(tile.center().x, tile.center().y + tile.width() * 0.03),
@@ -37,6 +47,13 @@ impl Launcher {
                 Color32::WHITE,
             );
         }
+        // Subtle hairline border so dark/white icons stay crisp against any card.
+        painter.rect_stroke(
+            tile,
+            radius(corner),
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(128, 128, 134, 48)),
+            StrokeKind::Inside,
+        );
     }
 
     /// The line under an app's name: the repository's own description
@@ -58,6 +75,7 @@ impl Launcher {
                 Filter::All => true,
                 Filter::Installed => self.state.is_installed(i),
                 Filter::Updatable => self.state.has_update(i),
+                Filter::Missing => !self.state.is_installed(i),
             })
             .filter(|&i| {
                 let a = &repos()[i];
@@ -110,12 +128,7 @@ impl Launcher {
     }
 
     pub(crate) fn body(&mut self, ui: &mut Ui, rect: Rect, p: &Palette) {
-        // The cards stop just short of the footer, and the strip they run
-        // in is what scrolls.
-        let band = Rect::from_min_max(
-            pos2(rect.min.x, TOPBAR_H),
-            pos2(rect.max.x, rect.max.y - 8.0),
-        );
+        let band = Rect::from_min_max(rect.min, pos2(rect.max.x, rect.max.y - 6.0));
 
         match self.page {
             Page::Settings => {
@@ -129,25 +142,16 @@ impl Launcher {
             Page::Grid => {}
         }
 
-        // The toolbar sits at the top of the body, and everything else
-        // starts below it.
-        self.toolbar(ui, rect, p);
-        let grid_top = rect.min.y + TOOLBAR_H;
-        let band = Rect::from_min_max(
-            pos2(rect.min.x, grid_top),
-            pos2(rect.max.x, rect.max.y - 8.0),
-        );
-
         let apps = self.visible();
 
         if apps.is_empty() {
-            let empty_msg = if self.filter == Filter::Updatable {
-                "所有已安装应用均为最新版本"
-            } else {
-                "没有找到匹配的应用"
+            let empty_msg = match self.filter {
+                Filter::Updatable => "所有已安装应用均为最新版本",
+                Filter::Missing => "所有已订阅应用均已安装",
+                _ => "没有找到匹配的应用",
             };
             ui.painter().text(
-                pos2(rect.center().x, grid_top + 64.0),
+                pos2(band.center().x, band.min.y + 84.0),
                 Align2::CENTER_CENTER,
                 empty_msg,
                 text(14.0),
@@ -155,7 +159,7 @@ impl Launcher {
             );
             if self.filter != Filter::All || !self.search.is_empty() {
                 let reset_rect = Rect::from_center_size(
-                    pos2(rect.center().x, grid_top + 100.0),
+                    pos2(band.center().x, band.min.y + 120.0),
                     vec2(104.0, 28.0),
                 );
                 let painter = ui.painter().clone();
@@ -224,9 +228,8 @@ impl Launcher {
         }
     }
 
-    /// The scrollbar down the right of the content. The track is the same
-    /// two-pixel grey strip the picture shows; the thumb in it can be
-    /// dragged, and clicking the track pages up or down.
+    /// Sleek macOS-style translucent capsule scrollbar along the right edge.
+    /// Hidden when content fits; widens and brightens subtly on hover or drag.
     pub(crate) fn scrollbar(
         &self,
         ui: &mut Ui,
@@ -238,35 +241,61 @@ impl Launcher {
     ) -> f32 {
         let view_h = band.height();
         let max_scroll = (content_h - view_h).max(0.0);
-        let track = Rect::from_min_max(
-            pos2(band.max.x - 22.0, band.min.y),
-            pos2(band.max.x - 20.0, band.max.y),
-        );
-        ui.painter()
-            .rect_filled(track, 0, Color32::from_rgb(0x9E, 0x9E, 0x9E));
         if max_scroll <= 0.0 {
             return 0.0;
         }
-        let thumb_h = (view_h * view_h / content_h).clamp(24.0, view_h);
-        let t = (scroll / max_scroll).clamp(0.0, 1.0);
-        let thumb_y = band.min.y + t * (view_h - thumb_h);
-        let thumb = Rect::from_min_max(
-            pos2(track.min.x, thumb_y),
-            pos2(track.max.x, thumb_y + thumb_h),
+        let strip = Rect::from_min_max(
+            pos2(band.max.x - 18.0, band.min.y + 4.0),
+            pos2(band.max.x - 4.0, band.max.y - 4.0),
         );
-        ui.painter().rect_filled(thumb, 0, p.text);
-        let hit = thumb.expand(5.0);
+        let strip_h = strip.height().max(1.0);
+        let thumb_h = (strip_h * view_h / content_h).clamp(28.0, strip_h);
+        let t = (scroll / max_scroll).clamp(0.0, 1.0);
+        let thumb_y = strip.min.y + t * (strip_h - thumb_h);
+        let thumb_hit = Rect::from_min_max(
+            pos2(strip.min.x, thumb_y),
+            pos2(strip.max.x, thumb_y + thumb_h),
+        );
         let resp = ui.interact(
-            hit,
+            thumb_hit,
             ui.scope_id().with((which, "thumb")),
             Sense::click_and_drag(),
         );
+        let over_strip = resp.hovered()
+            || resp.dragged()
+            || ui.rect_contains_pointer(strip);
+        let bar_w = if over_strip { 6.0 } else { 4.0 };
+        let bar_r = if over_strip { 3 } else { 2 };
+        let cx = band.max.x - 11.0;
+        if over_strip {
+            let track_vis = Rect::from_min_max(
+                pos2(cx - bar_w * 0.5, strip.min.y),
+                pos2(cx + bar_w * 0.5, strip.max.y),
+            );
+            ui.painter().rect_filled(
+                track_vis,
+                radius(bar_r),
+                Color32::from_rgba_unmultiplied(p.border.r(), p.border.g(), p.border.b(), 80),
+            );
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        let thumb_vis = Rect::from_min_max(
+            pos2(cx - bar_w * 0.5, thumb_y),
+            pos2(cx + bar_w * 0.5, thumb_y + thumb_h),
+        );
+        let thumb_color = if resp.dragged() {
+            p.accent
+        } else if over_strip {
+            Color32::from_rgba_unmultiplied(p.text.r(), p.text.g(), p.text.b(), 170)
+        } else {
+            Color32::from_rgba_unmultiplied(p.muted.r(), p.muted.g(), p.muted.b(), 95)
+        };
+        ui.painter().rect_filled(thumb_vis, radius(bar_r), thumb_color);
         if resp.dragged() {
             let dy = resp.drag_delta().y;
             return (scroll - dy * (content_h / view_h)).clamp(0.0, max_scroll);
         }
-        let resp_track = ui
-            .interact(track, ui.scope_id().with((which, "track")), Sense::click());
+        let resp_track = ui.interact(strip, ui.scope_id().with((which, "track")), Sense::click());
         if let Some(pos) = resp_track.interact_pointer_pos() {
             if resp_track.clicked() {
                 let step = view_h * 0.8;
@@ -285,13 +314,96 @@ impl Launcher {
     /// the cards sit side by side, so their frames read as one table — the
     /// way the original draws it. The columns share whatever width the
     /// window has, and the whole thing rides the scroll offset.
+    /// Whether the Update Spotlight Banner should appear above the cards.
+    fn update_banner_targets(&self, apps: &[usize]) -> Vec<usize> {
+        if !matches!(self.filter, Filter::All | Filter::Updatable) {
+            return Vec::new();
+        }
+        apps.iter()
+            .copied()
+            .filter(|&i| self.state.has_update(i))
+            .collect()
+    }
+
+    /// Sleek amber spotlight banner offering one-click 全部更新 when updates exist.
+    fn draw_update_banner(
+        &mut self,
+        ui: &mut Ui,
+        left: f32,
+        top: f32,
+        w: f32,
+        band: Rect,
+        targets: &[usize],
+        p: &Palette,
+    ) {
+        let banner = Rect::from_min_size(pos2(left, top), vec2(w, 56.0));
+        let vis = banner.intersect(band);
+        if !vis.is_positive() {
+            return;
+        }
+        let painter = ui.painter().with_clip_rect(vis);
+        painter.rect_filled(
+            banner,
+            radius(11),
+            Color32::from_rgba_unmultiplied(p.amber.r(), p.amber.g(), p.amber.b(), 26),
+        );
+        painter.rect_stroke(
+            banner,
+            radius(11),
+            Stroke::new(
+                1.0,
+                Color32::from_rgba_unmultiplied(p.amber.r(), p.amber.g(), p.amber.b(), 110),
+            ),
+            StrokeKind::Middle,
+        );
+        painter.circle_filled(pos2(banner.min.x + 18.0, banner.center().y), 4.0, p.amber);
+        let title = format!("发现 {} 个应用可更新", targets.len());
+        painter.text(
+            pos2(banner.min.x + 32.0, banner.center().y - 8.5),
+            Align2::LEFT_CENTER,
+            title,
+            text(13.5),
+            p.text,
+        );
+        let names = targets
+            .iter()
+            .map(|&i| repos()[i].name)
+            .collect::<Vec<_>>()
+            .join("、");
+        let sub_max = (w - 148.0).max(80.0);
+        painter.text(
+            pos2(banner.min.x + 32.0, banner.center().y + 10.0),
+            Align2::LEFT_CENTER,
+            fit_text(ui, &names, text(12.0), sub_max),
+            text(12.0),
+            p.muted,
+        );
+        let btn = Rect::from_min_size(
+            pos2(banner.max.x - 14.0 - 92.0, banner.center().y - 15.0),
+            vec2(92.0, 30.0),
+        );
+        if primary_button(
+            ui,
+            &painter,
+            btn,
+            ui.scope_id().with("banner-update-all"),
+            "全部更新",
+            12.5,
+            band,
+            p,
+        ) {
+            self.update_all();
+        }
+    }
+
+    /// Responsive card grid anchored to the right-hand stage body.
     pub(crate) fn grid(&mut self, ui: &mut Ui, band: Rect, apps: &[usize], p: &Palette) {
+        let left = band.min.x + MARGIN;
         let avail_w = (band.width() - MARGIN - RIGHT_GUTTER).max(200.0);
         let cols = grid_columns(avail_w);
         let col_w = (avail_w - CARD_GAP * (cols.saturating_sub(1)) as f32) / cols as f32;
         let scroll = self.state.scroll;
-        let pointer = ui.input(|i| i.pointer.hover_pos());
-        // Installed apps come first; uninstalled ones sit below a compact 未安装 heading.
+
         let installed: Vec<usize> = apps
             .iter()
             .copied()
@@ -303,16 +415,25 @@ impl Launcher {
             .filter(|&i| !self.state.is_installed(i))
             .collect();
 
-        let mut top = band.min.y - scroll;
-        for (group, dim) in [(&installed, false), (&missing, true)] {
+        let mut top = band.min.y + 16.0 - scroll;
+        let upd_targets = self.update_banner_targets(apps);
+        if !upd_targets.is_empty() {
+            self.draw_update_banner(ui, left, top, avail_w, band, &upd_targets, p);
+            top += 56.0 + 16.0;
+        }
+
+        let show_missing_header = !installed.is_empty() && !missing.is_empty();
+        for (group, is_missing) in [(&installed, false), (&missing, true)] {
             if group.is_empty() {
                 continue;
             }
-            if dim {
-                let head = Rect::from_min_size(pos2(MARGIN, top), vec2(avail_w, SECTION_H));
-                if head.intersects(band) {
+            if is_missing && show_missing_header {
+                let head = Rect::from_min_size(pos2(left, top), vec2(avail_w, SECTION_H));
+                let vis = head.intersect(band);
+                if vis.is_positive() {
+                    let clip = ui.painter().with_clip_rect(vis);
                     let heading = format!("未安装 · {}", group.len());
-                    ui.painter().text(
+                    clip.text(
                         pos2(head.min.x + 2.0, head.center().y),
                         Align2::LEFT_CENTER,
                         &heading,
@@ -320,7 +441,7 @@ impl Launcher {
                         p.faint,
                     );
                     let hw = measure(ui, &heading, label(11.5));
-                    ui.painter().hline(
+                    clip.hline(
                         (head.min.x + hw + 12.0)..=head.max.x,
                         head.center().y,
                         line(p.border),
@@ -330,27 +451,9 @@ impl Launcher {
             }
             for chunk in group.chunks(cols) {
                 for (col, &idx) in chunk.iter().enumerate() {
-                    let x = MARGIN + col as f32 * (col_w + CARD_GAP);
+                    let x = left + col as f32 * (col_w + CARD_GAP);
                     let card = Rect::from_min_size(pos2(x, top), vec2(col_w, CARD_H));
                     self.card(ui, card, idx, band, p);
-                    if dim {
-                        let over = pointer.map(|pos| card.contains(pos)).unwrap_or(false);
-                        if !over {
-                            let vis = card.intersect(band);
-                            if vis.is_positive() {
-                                ui.painter().rect_filled(
-                                    vis,
-                                    radius(8),
-                                    Color32::from_rgba_unmultiplied(
-                                        p.bg.r(),
-                                        p.bg.g(),
-                                        p.bg.b(),
-                                        120,
-                                    ),
-                                );
-                            }
-                        }
-                    }
                 }
                 top += CARD_H + CARD_GAP;
             }
@@ -364,18 +467,22 @@ impl Launcher {
             .filter(|&&i| self.state.is_installed(i))
             .count();
         let missing = apps.len() - installed;
-        let mut h = 0.0;
+        let mut h = 16.0;
+        if !self.update_banner_targets(apps).is_empty() {
+            h += 56.0 + 16.0;
+        }
+        let show_missing_header = installed > 0 && missing > 0;
         for (count, is_missing) in [(installed, false), (missing, true)] {
             if count == 0 {
                 continue;
             }
-            if is_missing {
+            if is_missing && show_missing_header {
                 h += SECTION_H;
             }
             let rows = count.div_ceil(cols.max(1));
             h += rows as f32 * (CARD_H + CARD_GAP);
         }
-        h
+        h + 12.0
     }
 
     /// Compact app card: icon + title/version/owner + 2-line summary + date + action bar.
@@ -409,10 +516,19 @@ impl Launcher {
         let busy = self.state.busy(idx);
         let (version_text, date_text) = match &self.state.repos[idx].fetch {
             FetchState::Pending => ("…".to_string(), "…".to_string()),
-            FetchState::Done(Ok(rel)) => (
-                format!("V{}", version::clean_tag(&rel.tag).to_uppercase()),
-                version::fmt_date(&rel.published),
-            ),
+            FetchState::Done(Ok(rel)) => {
+                let latest = version::clean_tag(&rel.tag).to_uppercase();
+                let v = if has_update {
+                    if let Some(cur) = &self.state.repos[idx].installed {
+                        format!("V{} → V{latest}", cur.to_uppercase())
+                    } else {
+                        format!("V{latest}")
+                    }
+                } else {
+                    format!("V{latest}")
+                };
+                (v, version::fmt_date(&rel.published))
+            }
             FetchState::Done(Err(_)) => match &self.state.repos[idx].installed {
                 Some(v) => (format!("V{}", v.to_uppercase()), "未获取到".to_string()),
                 None => ("—".to_string(), "未获取到".to_string()),
@@ -420,18 +536,7 @@ impl Launcher {
         };
 
         // Subtle elevated surface so separated cards read crisply in both dark & light themes.
-        let dark = p.bg.r() < 128;
-        let card_bg = if hovered {
-            if dark {
-                Color32::from_rgb(0x16, 0x18, 0x1D)
-            } else {
-                Color32::from_rgb(0xF3, 0xF6, 0xFB)
-            }
-        } else if dark {
-            Color32::from_rgb(0x0C, 0x0D, 0x0F)
-        } else {
-            Color32::WHITE
-        };
+        let card_bg = if hovered { p.card_hover } else { p.card };
         let border_stroke = if hovered {
             Stroke::new(1.5, p.accent)
         } else if has_update {
@@ -439,6 +544,7 @@ impl Launcher {
         } else {
             line(p.border)
         };
+        draw_card_shadow(painter, card, 8, p);
         painter.rect_filled(card, radius(8), card_bg);
         painter.rect_stroke(card, radius(8), border_stroke, StrokeKind::Middle);
 
@@ -500,18 +606,22 @@ impl Launcher {
 
         let version_color = if has_update {
             p.amber
+        } else if p.bg.r() >= 128 {
+            p.accent
         } else {
             Color32::from_rgb(app.bright.0, app.bright.1, app.bright.2)
         };
         let meta_y = tile.min.y + 34.0;
+        let ver_max_w = (card.max.x - pad - text_x).max(40.0);
+        let shown_ver = fit_text(ui, &version_text, label(11.5), ver_max_w);
         painter.text(
             pos2(text_x, meta_y),
             Align2::LEFT_CENTER,
-            &version_text,
+            &shown_ver,
             label(11.5),
             version_color,
         );
-        let ver_w = measure(ui, &version_text, label(11.5));
+        let ver_w = measure(ui, &shown_ver, label(11.5));
         let owner = catalog::owner_of(app.slug).to_uppercase();
         let owner_x = text_x + ver_w + 6.0;
         let owner_room = (card.max.x - pad - owner_x).max(0.0);
@@ -553,28 +663,44 @@ impl Launcher {
             text(12.0),
             p.faint,
         );
+        let (st_word, st_color, st_dot) = if has_update {
+            ("可更新", p.amber, true)
+        } else if installed {
+            ("已安装", p.green, true)
+        } else {
+            ("未安装", p.faint, false)
+        };
+        let badge_w = measure(ui, st_word, label(10.5)) + 22.0;
+        let badge = Rect::from_min_max(
+            pos2(card.max.x - pad - badge_w, meta_row_y - 9.5),
+            pos2(card.max.x - pad, meta_row_y + 9.5),
+        );
+        painter.rect_filled(
+            badge,
+            radius(9),
+            Color32::from_rgba_unmultiplied(st_color.r(), st_color.g(), st_color.b(), 24),
+        );
         if has_update {
-            let badge_w = measure(ui, "可更新", label(10.5)) + 14.0;
-            let badge = Rect::from_min_max(
-                pos2(card.max.x - pad - badge_w, meta_row_y - 9.5),
-                pos2(card.max.x - pad, meta_row_y + 9.5),
-            );
-            painter.rect_filled(
+            painter.rect_stroke(
                 badge,
                 radius(9),
-                Color32::from_rgba_unmultiplied(p.amber.r(), p.amber.g(), p.amber.b(), 28),
-            );
-            painter.rect_stroke(badge, radius(9), Stroke::new(1.0, p.amber), StrokeKind::Middle);
-            painter.text(badge.center(), Align2::CENTER_CENTER, "可更新", label(10.5), p.amber);
-        } else if !installed {
-            painter.text(
-                pos2(card.max.x - pad, meta_row_y),
-                Align2::RIGHT_CENTER,
-                "未安装",
-                label(10.5),
-                p.faint,
+                Stroke::new(1.0, Color32::from_rgba_unmultiplied(p.amber.r(), p.amber.g(), p.amber.b(), 140)),
+                StrokeKind::Middle,
             );
         }
+        let dot_c = pos2(badge.min.x + 8.5, badge.center().y);
+        if st_dot {
+            painter.circle_filled(dot_c, 2.5, st_color);
+        } else {
+            painter.circle_stroke(dot_c, 2.5, Stroke::new(1.1, st_color));
+        }
+        painter.text(
+            pos2(badge.min.x + 15.0, badge.center().y),
+            Align2::LEFT_CENTER,
+            st_word,
+            label(10.5),
+            st_color,
+        );
 
         let more_w = 32.0;
         let right_edge = card.max.x - pad;
@@ -617,8 +743,20 @@ impl Launcher {
 
         let label_text = self.button_label(idx).to_string();
         let update_waiting = has_update && installed && !busy;
+        let install_waiting = !installed && !busy;
         let pressed = if update_waiting {
             primary_button(
+                ui,
+                painter,
+                open_rect,
+                egui::Id::unique(("open", app.id)),
+                &label_text,
+                13.5,
+                band,
+                p,
+            )
+        } else if install_waiting {
+            tinted_button(
                 ui,
                 painter,
                 open_rect,
@@ -643,23 +781,56 @@ impl Launcher {
         if pressed {
             self.act(idx);
         }
-        if busy && phase == JobPhase::Downloading && progress > 0.0 {
-            let filled = Rect::from_min_max(
-                open_rect.min,
-                pos2(
-                    open_rect.min.x + open_rect.width() * progress,
-                    open_rect.max.y,
-                ),
-            );
-            painter.rect_filled(filled, radius(5), p.surface);
-            painter.rect_stroke(open_rect, radius(5), line(p.border), StrokeKind::Middle);
-            painter.text(
-                open_rect.center(),
-                Align2::CENTER_CENTER,
-                label_text,
-                text(13.5),
-                p.text,
-            );
+        if busy && phase == JobPhase::Downloading {
+            let btn_hovered = ui
+                .input(|i| i.pointer.hover_pos())
+                .is_some_and(|pos| open_rect.intersect(band).contains(pos));
+            if btn_hovered {
+                painter.rect_filled(
+                    open_rect,
+                    radius(6),
+                    Color32::from_rgba_unmultiplied(p.danger.r(), p.danger.g(), p.danger.b(), 36),
+                );
+                painter.rect_stroke(
+                    open_rect,
+                    radius(6),
+                    Stroke::new(1.2, p.danger),
+                    StrokeKind::Middle,
+                );
+                painter.text(
+                    open_rect.center(),
+                    Align2::CENTER_CENTER,
+                    "取消下载",
+                    text(13.0),
+                    p.danger,
+                );
+            } else if progress > 0.0 {
+                let filled = Rect::from_min_max(
+                    open_rect.min,
+                    pos2(
+                        open_rect.min.x + open_rect.width() * progress,
+                        open_rect.max.y,
+                    ),
+                );
+                painter.rect_filled(
+                    filled,
+                    radius(6),
+                    Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), 48),
+                );
+                painter.rect_stroke(
+                    open_rect,
+                    radius(6),
+                    Stroke::new(1.2, p.accent),
+                    StrokeKind::Middle,
+                );
+                painter.text(
+                    open_rect.center(),
+                    Align2::CENTER_CENTER,
+                    label_text,
+                    text(13.5),
+                    p.text,
+                );
+            }
         }
 
         if action_button(
@@ -685,7 +856,7 @@ impl Launcher {
         }
     }
 
-    /// Total height of the redesigned list view (header + grouped rows).
+    /// Total height of the redesigned list view (header + optional banner + grouped rows).
     pub(crate) fn list_height(&self, apps: &[usize]) -> f32 {
         let head_h = 34.0;
         let row_step = 56.0 + 6.0;
@@ -694,29 +865,34 @@ impl Launcher {
             .filter(|&&i| self.state.is_installed(i))
             .count();
         let missing = apps.len() - installed;
-        let mut h = head_h + 6.0;
+        let mut h = head_h + 10.0;
+        if !self.update_banner_targets(apps).is_empty() {
+            h += 56.0 + 12.0;
+        }
         if installed > 0 {
             h += installed as f32 * row_step;
         }
         if missing > 0 {
-            h += SECTION_H + missing as f32 * row_step;
+            if installed > 0 {
+                h += SECTION_H;
+            }
+            h += missing as f32 * row_step;
         }
-        h + 8.0
+        h + 12.0
     }
 
-    /// Redesigned list view: sticky column header, installed/uninstalled grouping,
-    /// elevated rounded row cards with hover lift, real GitHub descriptions,
-    /// tinted status dots, and full-row click to open app details.
+    /// Redesigned list view: sticky column header, update spotlight banner,
+    /// responsive columns (hides Author on narrow windows), and grouped rows.
     pub(crate) fn list(&mut self, ui: &mut Ui, band: Rect, apps: &[usize], p: &Palette) {
         let head_h = 34.0;
         let row_h = 56.0;
         let row_gap = 6.0;
-        let dark = p.bg.r() < 128;
-        let green = Color32::from_rgb(0x3D, 0xC9, 0x7A);
+        let green = p.green;
 
         let left = band.min.x + MARGIN;
         let right = band.max.x - RIGHT_GUTTER;
         let row_w = (right - left).max(200.0);
+        let show_author = row_w >= 780.0;
 
         // Column right-anchors measured leftward from the row's right edge.
         let more_w = 30.0;
@@ -724,9 +900,9 @@ impl Launcher {
         let more_x = right - 12.0 - more_w;
         let act_x = more_x - 6.0 - act_w;
         let author_r = act_x - 20.0;
-        let date_r = author_r - 96.0;
-        let ver_r = date_r - 108.0;
-        let state_r = ver_r - 106.0;
+        let date_r = if show_author { author_r - 92.0 } else { act_x - 20.0 };
+        let ver_r = date_r - 96.0;
+        let state_r = ver_r - 98.0;
 
         // Sticky column header at the top of the band.
         let head_rect = Rect::from_min_max(band.min, pos2(band.max.x, band.min.y + head_h));
@@ -744,12 +920,19 @@ impl Launcher {
             .filter(|&i| !self.state.is_installed(i))
             .collect();
 
-        let mut y = rows_band.min.y + 6.0 - self.state.scroll;
+        let mut y = rows_band.min.y + 10.0 - self.state.scroll;
+        let upd_targets = self.update_banner_targets(apps);
+        if !upd_targets.is_empty() {
+            self.draw_update_banner(ui, left, y, row_w, rows_band, &upd_targets, p);
+            y += 56.0 + 12.0;
+        }
+
+        let show_missing_header = !installed.is_empty() && !missing.is_empty();
         for (group, dim) in [(&installed, false), (&missing, true)] {
             if group.is_empty() {
                 continue;
             }
-            if dim {
+            if dim && show_missing_header {
                 let sec = Rect::from_min_size(pos2(left, y), vec2(row_w, SECTION_H));
                 let vis = sec.intersect(rows_band);
                 if vis.is_positive() {
@@ -810,17 +993,7 @@ impl Launcher {
                     self.open_page(idx);
                 }
 
-                let row_bg = if hovered {
-                    if dark {
-                        Color32::from_rgb(0x16, 0x18, 0x1D)
-                    } else {
-                        Color32::from_rgb(0xF3, 0xF6, 0xFB)
-                    }
-                } else if dark {
-                    Color32::from_rgb(0x0C, 0x0D, 0x0F)
-                } else {
-                    Color32::WHITE
-                };
+                let row_bg = if hovered { p.card_hover } else { p.card };
                 let border_stroke = if hovered {
                     Stroke::new(1.5, p.accent)
                 } else if has_update {
@@ -831,6 +1004,7 @@ impl Launcher {
                 } else {
                     line(p.border)
                 };
+                draw_card_shadow(painter, row, 8, p);
                 painter.rect_filled(row, radius(8), row_bg);
                 painter.rect_stroke(row, radius(8), border_stroke, StrokeKind::Middle);
 
@@ -929,14 +1103,16 @@ impl Launcher {
                     text(12.5),
                     p.muted,
                 );
-                let author = catalog::owner_of(app.slug).to_uppercase();
-                painter.text(
-                    pos2(author_r, row.center().y),
-                    Align2::RIGHT_CENTER,
-                    fit_text(ui, &author, label(11.5), 86.0),
-                    label(11.5),
-                    p.faint,
-                );
+                if show_author {
+                    let author = catalog::owner_of(app.slug).to_uppercase();
+                    painter.text(
+                        pos2(author_r, row.center().y),
+                        Align2::RIGHT_CENTER,
+                        fit_text(ui, &author, label(11.5), 84.0),
+                        label(11.5),
+                        p.faint,
+                    );
+                }
 
                 // Action button with rounded progress fill
                 let (phase, progress) = self.state.repos[idx]
@@ -947,8 +1123,20 @@ impl Launcher {
                 let label_text = self.button_label(idx);
                 let btn = Rect::from_min_size(pos2(act_x, row.center().y - 14.0), vec2(act_w, 28.0));
                 let update_waiting = has_update && !busy;
+                let install_waiting = !is_inst && !busy;
                 let pressed = if update_waiting {
                     primary_button(
+                        ui,
+                        painter,
+                        btn,
+                        egui::Id::unique(("row", app.id)),
+                        &label_text,
+                        12.5,
+                        rows_band,
+                        p,
+                    )
+                } else if install_waiting {
+                    tinted_button(
                         ui,
                         painter,
                         btn,
@@ -973,20 +1161,63 @@ impl Launcher {
                 if pressed {
                     self.act(idx);
                 }
-                if busy && phase == JobPhase::Downloading && progress > 0.0 {
-                    let filled = Rect::from_min_max(
-                        btn.min,
-                        pos2(btn.min.x + btn.width() * progress, btn.max.y),
-                    );
-                    painter.rect_filled(filled, radius(5), p.surface);
-                    painter.rect_stroke(btn, radius(5), line(p.border), StrokeKind::Middle);
-                    painter.text(
-                        btn.center(),
-                        Align2::CENTER_CENTER,
-                        &label_text,
-                        text(12.5),
-                        p.text,
-                    );
+                if busy && phase == JobPhase::Downloading {
+                    let btn_hovered = ui
+                        .input(|i| i.pointer.hover_pos())
+                        .is_some_and(|pos| btn.intersect(rows_band).contains(pos));
+                    if btn_hovered {
+                        painter.rect_filled(
+                            btn,
+                            radius(6),
+                            Color32::from_rgba_unmultiplied(
+                                p.danger.r(),
+                                p.danger.g(),
+                                p.danger.b(),
+                                36,
+                            ),
+                        );
+                        painter.rect_stroke(
+                            btn,
+                            radius(6),
+                            Stroke::new(1.2, p.danger),
+                            StrokeKind::Middle,
+                        );
+                        painter.text(
+                            btn.center(),
+                            Align2::CENTER_CENTER,
+                            "取消下载",
+                            text(12.0),
+                            p.danger,
+                        );
+                    } else if progress > 0.0 {
+                        let filled = Rect::from_min_max(
+                            btn.min,
+                            pos2(btn.min.x + btn.width() * progress, btn.max.y),
+                        );
+                        painter.rect_filled(
+                            filled,
+                            radius(6),
+                            Color32::from_rgba_unmultiplied(
+                                p.accent.r(),
+                                p.accent.g(),
+                                p.accent.b(),
+                                48,
+                            ),
+                        );
+                        painter.rect_stroke(
+                            btn,
+                            radius(6),
+                            Stroke::new(1.2, p.accent),
+                            StrokeKind::Middle,
+                        );
+                        painter.text(
+                            btn.center(),
+                            Align2::CENTER_CENTER,
+                            &label_text,
+                            text(12.5),
+                            p.text,
+                        );
+                    }
                 }
 
                 // Overflow menu button
@@ -1013,14 +1244,7 @@ impl Launcher {
                     self.pending_menu = Some((more, idx));
                 }
 
-                // Subtle dim overlay for uninstalled rows when not hovered
-                if dim && !hovered {
-                    painter.rect_filled(
-                        vis,
-                        radius(8),
-                        Color32::from_rgba_unmultiplied(p.bg.r(), p.bg.g(), p.bg.b(), 85),
-                    );
-                }
+                let _ = dim;
             }
         }
 
@@ -1036,14 +1260,16 @@ impl Launcher {
             label(11.0),
             p.faint,
         );
-        for (word, xr) in [
-            ("状态", state_r),
-            ("版本", ver_r),
-            ("更新日期", date_r),
-            ("作者", author_r),
-            ("操作", right - 12.0),
+        for (word, xr, visible) in [
+            ("状态", state_r, true),
+            ("版本", ver_r, true),
+            ("更新日期", date_r, true),
+            ("作者", author_r, show_author),
+            ("操作", right - 12.0, true),
         ] {
-            head_painter.text(pos2(xr, hy), Align2::RIGHT_CENTER, word, label(11.0), p.faint);
+            if visible {
+                head_painter.text(pos2(xr, hy), Align2::RIGHT_CENTER, word, label(11.0), p.faint);
+            }
         }
     }
 }

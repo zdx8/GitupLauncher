@@ -46,14 +46,12 @@ use state::{FetchState, Layout as View, Msg, State};
 use std::sync::atomic::AtomicBool;
 use theme::*;
 
-/// The height of the top bar.
-pub(crate) const TOPBAR_H: f32 = 44.0;
-/// The height of the toolbar above the card grid.
-pub(crate) const TOOLBAR_H: f32 = 50.0;
+/// Width of the native left navigation sidebar.
+pub(crate) const SIDEBAR_W: f32 = 220.0;
+/// The height of the stage top bar.
+pub(crate) const TOPBAR_H: f32 = 52.0;
 /// The height of the footer strip.
 pub(crate) const FOOTER_H: f32 = 30.0;
-/// Where the wordmark starts, clear of the traffic lights.
-pub(crate) const WORDMARK_X: f32 = 92.0;
 /// A few addresses, for the bulk importer's demo screen.
 pub(crate) const SAMPLE_LIST: &str = "https://github.com/diamondfsd/luna-ai-cut
 zdx8/NetScope
@@ -114,6 +112,13 @@ pub(crate) struct Picker {
     pub(crate) open: bool,
 }
 
+/// Pending destructive confirmation modal (prevents accidental uninstalls/removals).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ConfirmAction {
+    Uninstall(usize),
+    Unsubscribe(usize),
+}
+
 /// What the window is showing: the grid, one app's page, or settings.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Page {
@@ -122,12 +127,13 @@ pub(crate) enum Page {
     Settings,
 }
 
-/// Quick filter pills in the main toolbar.
+/// Navigation filters in the left sidebar.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Filter {
     All,
     Installed,
     Updatable,
+    Missing,
 }
 
 pub(crate) struct Launcher {
@@ -163,6 +169,7 @@ pub(crate) struct Launcher {
     pub(crate) pending_scroll_end: bool,
     pub(crate) picker: Option<Picker>,
     pub(crate) batch: Option<Batch>,
+    pub(crate) confirm: Option<ConfirmAction>,
     pub(crate) window_zoomed: bool,
     pub(crate) search_rect: Rect,
     /// Text input rects on the settings page (token, install_dir) to suppress window drag.
@@ -222,6 +229,7 @@ impl Launcher {
             pending_scroll_end: false,
             picker: None,
             batch: None,
+            confirm: None,
             window_zoomed: false,
             search_rect: Rect::NOTHING,
             settings_text_rects: [Rect::NOTHING, Rect::NOTHING],
@@ -271,8 +279,8 @@ impl eframe::App for App {
     /// place, so a field pastes either way and never twice. A paste goes to
     /// whichever field has the keyboard; if none has it, the one field the
     /// open page shows is given the focus first.
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
-        // Esc closes any open modal or popover cleanly.
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        // Esc closes modals/popovers first; otherwise returns from subpages or clears search.
         let esc_pressed = raw_input.events.iter().any(|e| {
             matches!(
                 e,
@@ -284,10 +292,91 @@ impl eframe::App for App {
             )
         });
         if esc_pressed {
+            if self.launcher.confirm.is_some()
+                || self.launcher.batch.is_some()
+                || self.launcher.picker.is_some()
+                || self.launcher.menu_for.is_some()
+                || self.launcher.sort_open
+            {
+                self.launcher.confirm = None;
+                self.launcher.batch = None;
+                self.launcher.picker = None;
+                self.launcher.menu_for = None;
+                self.launcher.sort_open = false;
+            } else if self.launcher.page != Page::Grid {
+                self.launcher.page = Page::Grid;
+            } else if !self.launcher.search.is_empty() {
+                self.launcher.search.clear();
+                self.launcher.state.scroll = 0.0;
+            }
+        }
+
+        // Standard macOS shortcuts: ⌘F search, ⌘R refresh, ⌘N add repo, ⌘, settings.
+        let modal_open = self.launcher.batch.is_some()
+            || self.launcher.picker.is_some()
+            || self.launcher.confirm.is_some();
+        let mut cmd_f = false;
+        let mut cmd_r = false;
+        let mut cmd_n = false;
+        let mut cmd_comma = false;
+        for e in &raw_input.events {
+            if let egui::Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } = e
+            {
+                if modifiers.command && !modifiers.alt && !modifiers.ctrl {
+                    match key {
+                        egui::Key::F if !modal_open => cmd_f = true,
+                        egui::Key::R if !modal_open => cmd_r = true,
+                        egui::Key::N if !modal_open => cmd_n = true,
+                        egui::Key::Comma => cmd_comma = true,
+                        _ => {}
+                    }
+                }
+            }
+        }
+        if cmd_f {
+            self.launcher.page = Page::Grid;
+            self.launcher.menu_for = None;
+            self.launcher.sort_open = false;
+            ctx.memory_mut(|m| m.request_focus(egui::Id::unique("toolbar-search")));
+        }
+        if cmd_r {
+            self.launcher.spawn_meta_fetch_all();
+        }
+        if cmd_n {
+            self.launcher.menu_for = None;
+            self.launcher.sort_open = false;
+            self.launcher.open_batch();
+        }
+        if cmd_comma {
+            self.launcher.confirm = None;
             self.launcher.batch = None;
             self.launcher.picker = None;
             self.launcher.menu_for = None;
             self.launcher.sort_open = false;
+            self.launcher.page = if self.launcher.page == Page::Settings {
+                Page::Grid
+            } else {
+                self.launcher.settings_scroll = 0.0;
+                Page::Settings
+            };
+        }
+        if cmd_f || cmd_r || cmd_n || cmd_comma {
+            raw_input.events.retain(|e| {
+                !matches!(
+                    e,
+                    egui::Event::Key {
+                        key: egui::Key::F | egui::Key::R | egui::Key::N | egui::Key::Comma,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if modifiers.command
+                )
+            });
         }
 
         let already_pasted = raw_input
@@ -333,7 +422,7 @@ impl eframe::App for App {
             }
         });
         if let Some(id) = target {
-            _ctx.memory_mut(|m| {
+            ctx.memory_mut(|m| {
                 if m.focused().is_none() {
                     m.request_focus(id);
                 }
@@ -342,9 +431,9 @@ impl eframe::App for App {
         raw_input.events.push(egui::Event::Paste(text));
     }
 
-    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        // The window's own backdrop, matching the pure-black dark canvas.
-        egui::Color32::BLACK.to_normalized_gamma_f32()
+    fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
+        // Match the active theme's canvas so Light mode never flashes black.
+        visuals.panel_fill.to_normalized_gamma_f32()
     }
 
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
@@ -505,13 +594,22 @@ impl eframe::App for App {
             .frame(egui::Frame::new().fill(p.bg).inner_margin(0.0))
             .show(ui, |ui| {
                 let full = ui.max_rect();
-                self.launcher.top_bar(ui, full, &p);
+                let sidebar_rect = Rect::from_min_max(
+                    full.min,
+                    pos2(full.min.x + SIDEBAR_W, full.max.y),
+                );
+                let stage_rect = Rect::from_min_max(
+                    pos2(sidebar_rect.max.x, full.min.y),
+                    full.max,
+                );
+                self.launcher.sidebar(ui, sidebar_rect, &p);
+                self.launcher.top_bar(ui, stage_rect, &p);
                 let body = Rect::from_min_max(
-                    pos2(full.min.x, TOPBAR_H),
-                    pos2(full.max.x, full.max.y - FOOTER_H),
+                    pos2(stage_rect.min.x, stage_rect.min.y + TOPBAR_H),
+                    pos2(stage_rect.max.x, stage_rect.max.y - FOOTER_H),
                 );
                 self.launcher.body(ui, body, &p);
-                self.launcher.footer(ui, full, &p);
+                self.launcher.footer(ui, stage_rect, &p);
                 // The pop-ups go on top of everything else.
                 if let Some(rect) = self.launcher.pending_sort.take() {
                     self.launcher.draw_sort_dropdown(ui, rect, &p);
@@ -519,17 +617,18 @@ impl eframe::App for App {
                 if let Some((rect, idx)) = self.launcher.pending_menu.take() {
                     self.launcher.draw_menu(ui, rect, idx, body, &p);
                 }
-                // The version chooser and the bulk importer sit above
+                // The version chooser, bulk importer and destructive confirmation sit above
                 // everything else.
                 self.launcher.draw_picker(ui, full, &p);
                 self.launcher.draw_batch(ui, full, &p);
+                self.launcher.draw_confirm(ui, full, &p);
             });
     }
 }
 
 fn main() -> eframe::Result<()> {
     let mut args = std::env::args().skip(1);
-    let mut size = Vec2::new(1120.0, 760.0);
+    let mut size = Vec2::new(1160.0, 760.0);
     let mut screenshot: Option<std::path::PathBuf> = None;
     let mut demo = Demo::None;
     while let Some(arg) = args.next() {
@@ -623,7 +722,7 @@ fn main() -> eframe::Result<()> {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Gitup Launcher")
         .with_inner_size(size)
-        .with_min_inner_size(vec2(900.0, 600.0))
+        .with_min_inner_size(vec2(960.0, 620.0))
         // One bar of our own: the system titlebar is transparent and the
         // content runs underneath it, the title text is hidden, and the
         // traffic lights sit at the top-left, left of the wordmark.

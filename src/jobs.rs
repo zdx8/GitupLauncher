@@ -166,6 +166,7 @@ impl Launcher {
     pub(crate) fn rebuild_repos(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.picker = None;
+        self.confirm = None;
         self.menu_for = None;
         for repo in self.state.repos.iter() {
             if let Some(job) = &repo.job {
@@ -224,6 +225,9 @@ impl Launcher {
             self.remove_repository(idx)
         };
         if removed {
+            if self.page == Page::Detail(idx) {
+                self.page = Page::Grid;
+            }
             self.state.status = format!("已删除订阅 {name}（已安装的 {name}.app 保留）");
         }
     }
@@ -735,6 +739,16 @@ impl Launcher {
         match install::open_app_for(&bundle, &self.settings.install_dir, Some(slug)) {
             Ok(()) => self.state.status = format!("已打开 {}", repos()[idx].name),
             Err(e) => self.state.status = format!("打开失败: {e}"),
+        }
+    }
+
+    /// Reveal the installed `.app` bundle in Finder.
+    pub(crate) fn reveal_in_finder(&mut self, idx: usize) {
+        let bundle = self.bundle_name(idx);
+        let slug = repos()[idx].slug;
+        match install::reveal_in_finder_for(&bundle, &self.settings.install_dir, Some(slug)) {
+            Ok(()) => self.state.status = format!("已在 Finder 中显示 {}", repos()[idx].name),
+            Err(e) => self.state.status = format!("定位失败: {e}"),
         }
     }
 

@@ -11,8 +11,14 @@ use egui::{Color32, CornerRadius, FontId, Stroke};
 pub struct Palette {
     /// The page behind everything.
     pub bg: Color32,
-    /// A slightly raised surface.
+    /// Left navigation sidebar background.
+    pub sidebar: Color32,
+    /// A slightly raised surface (popovers, hover fills).
     pub surface: Color32,
+    /// Elevated card surface.
+    pub card: Color32,
+    /// Elevated card surface when hovered.
+    pub card_hover: Color32,
     /// A line between things.
     pub border: Color32,
     /// The primary text.
@@ -25,32 +31,46 @@ pub struct Palette {
     pub accent: Color32,
     /// A warm accent, for a version that is out of date.
     pub amber: Color32,
+    /// Positive / installed / up-to-date semantic colour.
+    pub green: Color32,
+    /// Destructive / error semantic colour.
+    pub danger: Color32,
     /// The inside of the search box, darker than the page.
     pub search_fill: Color32,
 }
 
 pub const DARK: Palette = Palette {
     bg: Color32::from_rgb(0x00, 0x00, 0x00),
+    sidebar: Color32::from_rgb(0x09, 0x0A, 0x0C),
     surface: Color32::from_rgb(0x14, 0x15, 0x18),
-    border: Color32::from_rgb(0x26, 0x27, 0x2B),
-    text: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-    muted: Color32::from_rgb(0x98, 0x99, 0x98),
-    faint: Color32::from_rgb(0x67, 0x68, 0x69),
-    accent: Color32::from_rgb(0x74, 0xAA, 0xFF),
-    amber: Color32::from_rgb(0xFF, 0xC1, 0x4D),
-    search_fill: Color32::from_rgb(0x0A, 0x0A, 0x0C),
+    card: Color32::from_rgb(0x0E, 0x10, 0x13),
+    card_hover: Color32::from_rgb(0x16, 0x18, 0x1D),
+    border: Color32::from_rgb(0x23, 0x26, 0x2D),
+    text: Color32::from_rgb(0xF5, 0xF7, 0xFA),
+    muted: Color32::from_rgb(0x94, 0x9B, 0xA6),
+    faint: Color32::from_rgb(0x63, 0x6A, 0x75),
+    accent: Color32::from_rgb(0x6E, 0xA8, 0xFF),
+    amber: Color32::from_rgb(0xF7, 0xBE, 0x4F),
+    green: Color32::from_rgb(0x48, 0xCC, 0x84),
+    danger: Color32::from_rgb(0xF0, 0x6E, 0x6E),
+    search_fill: Color32::from_rgb(0x0A, 0x0B, 0x0E),
 };
 
 pub const LIGHT: Palette = Palette {
-    bg: Color32::from_rgb(0xFB, 0xFB, 0xFB),
-    surface: Color32::from_rgb(0xF1, 0xF1, 0xF2),
-    border: Color32::from_rgb(0xD6, 0xD6, 0xD8),
-    text: Color32::from_rgb(0x14, 0x14, 0x16),
-    muted: Color32::from_rgb(0x64, 0x64, 0x66),
-    faint: Color32::from_rgb(0x8E, 0x8E, 0x90),
-    accent: Color32::from_rgb(0x1B, 0x63, 0xD8),
-    amber: Color32::from_rgb(0xB0, 0x76, 0x00),
-    search_fill: Color32::from_rgb(0xF1, 0xF1, 0xF2),
+    bg: Color32::from_rgb(0xEA, 0xEC, 0xEF),
+    sidebar: Color32::from_rgb(0xE2, 0xE5, 0xEA),
+    surface: Color32::from_rgb(0xDF, 0xE3, 0xE9),
+    card: Color32::from_rgb(0xF4, 0xF5, 0xF7),
+    card_hover: Color32::from_rgb(0xEB, 0xEF, 0xF5),
+    border: Color32::from_rgb(0xCF, 0xD4, 0xDC),
+    text: Color32::from_rgb(0x1A, 0x1D, 0x21),
+    muted: Color32::from_rgb(0x55, 0x5B, 0x64),
+    faint: Color32::from_rgb(0x76, 0x7D, 0x87),
+    accent: Color32::from_rgb(0x1A, 0x5E, 0xC9),
+    amber: Color32::from_rgb(0xA6, 0x6D, 0x00),
+    green: Color32::from_rgb(0x19, 0x82, 0x47),
+    danger: Color32::from_rgb(0xBE, 0x33, 0x33),
+    search_fill: Color32::from_rgb(0xDF, 0xE2, 0xE7),
 };
 
 /// The palette that matches the current system appearance.
@@ -275,3 +295,206 @@ pub fn refresh_icon(painter: &egui::Painter, rect: egui::Rect, color: Color32) {
     let b2 = egui::pos2(e.x + tx * w * 0.02 + dx * w * 0.10, e.y + ty * w * 0.02 + dy * w * 0.10);
     painter.add(egui::Shape::convex_polygon(vec![tip, b1, b2], color, Stroke::NONE));
 }
+
+/// A minimal magnifying glass icon for the toolbar search box.
+pub fn search_icon(painter: &egui::Painter, rect: egui::Rect, color: Color32) {
+    let w = rect.width().min(rect.height());
+    let c = egui::pos2(rect.center().x - w * 0.08, rect.center().y - w * 0.08);
+    let r = w * 0.28;
+    let s = Stroke::new((w * 0.12).max(1.2), color);
+    painter.circle_stroke(c, r, s);
+    let d = r * 0.72;
+    painter.line_segment(
+        [
+            egui::pos2(c.x + d, c.y + d),
+            egui::pos2(rect.center().x + w * 0.36, rect.center().y + w * 0.36),
+        ],
+        s,
+    );
+}
+
+/// A left-pointing chevron for the top-left back button.
+pub fn chevron_left(painter: &egui::Painter, rect: egui::Rect, color: Color32) {
+    let w = rect.width().min(rect.height());
+    let c = rect.center();
+    let s = Stroke::new((w * 0.14).max(1.4), color);
+    painter.add(egui::Shape::line(
+        vec![
+            egui::pos2(c.x + w * 0.14, c.y - w * 0.28),
+            egui::pos2(c.x - w * 0.16, c.y),
+            egui::pos2(c.x + w * 0.14, c.y + w * 0.28),
+        ],
+        s,
+    ));
+}
+
+/// Minimal 12px vector icons for the overflow action menu.
+pub fn menu_icon(painter: &egui::Painter, rect: egui::Rect, action: &str, color: Color32) {
+    let w = rect.width().min(rect.height());
+    let c = rect.center();
+    let s = Stroke::new((w * 0.11).max(1.2), color);
+    match action {
+        "repo" => arrow_out(painter, rect, color),
+        "notes" => {
+            let doc = egui::Rect::from_center_size(c, egui::vec2(w * 0.68, w * 0.80));
+            painter.rect_stroke(doc, radius(2), s, egui::StrokeKind::Middle);
+            for dy in [-0.15f32, 0.05, 0.23] {
+                let y = c.y + w * dy;
+                let right = if dy > 0.2 { c.x + w * 0.10 } else { c.x + w * 0.20 };
+                painter.line_segment([egui::pos2(c.x - w * 0.20, y), egui::pos2(right, y)], s);
+            }
+        }
+        "all" => {
+            for dy in [-0.24f32, 0.0, 0.24] {
+                let y = c.y + w * dy;
+                painter.circle_filled(egui::pos2(c.x - w * 0.26, y), 1.1, color);
+                painter.line_segment(
+                    [egui::pos2(c.x - w * 0.10, y), egui::pos2(c.x + w * 0.30, y)],
+                    s,
+                );
+            }
+        }
+        "versions" => {
+            let r = w * 0.34;
+            painter.circle_stroke(c, r, s);
+            painter.line_segment([c, egui::pos2(c.x, c.y - r * 0.56)], s);
+            painter.line_segment([c, egui::pos2(c.x + r * 0.45, c.y + r * 0.20)], s);
+        }
+        "finder" => {
+            let body = egui::Rect::from_min_max(
+                egui::pos2(c.x - w * 0.36, c.y - w * 0.16),
+                egui::pos2(c.x + w * 0.36, c.y + w * 0.30),
+            );
+            painter.rect_stroke(body, radius(2), s, egui::StrokeKind::Middle);
+            painter.line_segment(
+                [
+                    egui::pos2(c.x - w * 0.34, c.y - w * 0.26),
+                    egui::pos2(c.x - w * 0.04, c.y - w * 0.26),
+                ],
+                s,
+            );
+        }
+        "uninstall" => {
+            let top_y = c.y - w * 0.24;
+            painter.line_segment(
+                [egui::pos2(c.x - w * 0.32, top_y), egui::pos2(c.x + w * 0.32, top_y)],
+                s,
+            );
+            painter.line_segment(
+                [
+                    egui::pos2(c.x - w * 0.12, top_y - w * 0.12),
+                    egui::pos2(c.x + w * 0.12, top_y - w * 0.12),
+                ],
+                s,
+            );
+            let body = egui::Rect::from_min_max(
+                egui::pos2(c.x - w * 0.24, top_y),
+                egui::pos2(c.x + w * 0.24, c.y + w * 0.36),
+            );
+            painter.rect_stroke(body, radius(1), s, egui::StrokeKind::Middle);
+            painter.line_segment(
+                [
+                    egui::pos2(c.x - w * 0.08, top_y + w * 0.14),
+                    egui::pos2(c.x - w * 0.08, c.y + w * 0.24),
+                ],
+                s,
+            );
+            painter.line_segment(
+                [
+                    egui::pos2(c.x + w * 0.08, top_y + w * 0.14),
+                    egui::pos2(c.x + w * 0.08, c.y + w * 0.24),
+                ],
+                s,
+            );
+        }
+        _ => {
+            // Unsubscribe: circle with minus sign.
+            let r = w * 0.34;
+            painter.circle_stroke(c, r, s);
+            painter.line_segment(
+                [egui::pos2(c.x - r * 0.5, c.y), egui::pos2(c.x + r * 0.5, c.y)],
+                s,
+            );
+        }
+    }
+}
+
+/// Circle with checkmark, for the sidebar 已安装 nav item.
+pub fn check_circle_icon(painter: &egui::Painter, rect: egui::Rect, color: Color32) {
+    let w = rect.width().min(rect.height());
+    let c = rect.center();
+    let s = Stroke::new((w * 0.11).max(1.2), color);
+    painter.circle_stroke(c, w * 0.36, s);
+    painter.add(egui::Shape::line(
+        vec![
+            egui::pos2(c.x - w * 0.16, c.y + w * 0.02),
+            egui::pos2(c.x - w * 0.03, c.y + w * 0.15),
+            egui::pos2(c.x + w * 0.18, c.y - w * 0.13),
+        ],
+        s,
+    ));
+}
+
+/// Upward arrow over tray, for the sidebar 可更新 nav item.
+pub fn update_arrow_icon(painter: &egui::Painter, rect: egui::Rect, color: Color32) {
+    let w = rect.width().min(rect.height());
+    let c = rect.center();
+    let s = Stroke::new((w * 0.11).max(1.2), color);
+    painter.line_segment(
+        [egui::pos2(c.x, c.y + w * 0.16), egui::pos2(c.x, c.y - w * 0.28)],
+        s,
+    );
+    painter.add(egui::Shape::line(
+        vec![
+            egui::pos2(c.x - w * 0.20, c.y - w * 0.08),
+            egui::pos2(c.x, c.y - w * 0.28),
+            egui::pos2(c.x + w * 0.20, c.y - w * 0.08),
+        ],
+        s,
+    ));
+    painter.line_segment(
+        [egui::pos2(c.x - w * 0.30, c.y + w * 0.32), egui::pos2(c.x + w * 0.30, c.y + w * 0.32)],
+        s,
+    );
+}
+
+/// Downward arrow over tray, for the sidebar 未安装 nav item.
+pub fn download_arrow_icon(painter: &egui::Painter, rect: egui::Rect, color: Color32) {
+    let w = rect.width().min(rect.height());
+    let c = rect.center();
+    let s = Stroke::new((w * 0.11).max(1.2), color);
+    painter.line_segment(
+        [egui::pos2(c.x, c.y - w * 0.28), egui::pos2(c.x, c.y + w * 0.14)],
+        s,
+    );
+    painter.add(egui::Shape::line(
+        vec![
+            egui::pos2(c.x - w * 0.20, c.y - w * 0.04),
+            egui::pos2(c.x, c.y + w * 0.16),
+            egui::pos2(c.x + w * 0.20, c.y - w * 0.04),
+        ],
+        s,
+    ));
+    painter.line_segment(
+        [egui::pos2(c.x - w * 0.30, c.y + w * 0.32), egui::pos2(c.x + w * 0.30, c.y + w * 0.32)],
+        s,
+    );
+}
+
+/// Subtle bottom elevation shadow for cards in Light mode.
+pub fn draw_card_shadow(painter: &egui::Painter, rect: egui::Rect, r: u8, p: &Palette) {
+    if p.bg.r() < 128 {
+        return;
+    }
+    painter.rect_filled(
+        rect.translate(egui::vec2(0.0, 2.5)).expand(0.5),
+        radius(r),
+        Color32::from_black_alpha(10),
+    );
+    painter.rect_filled(
+        rect.translate(egui::vec2(0.0, 1.0)),
+        radius(r),
+        Color32::from_black_alpha(14),
+    );
+}
+
