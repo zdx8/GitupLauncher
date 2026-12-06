@@ -1,1240 +1,567 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="dark">
+<html lang="zh-CN">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Gitup Launcher — 一个原生窗口，管好所有 GitHub macOS 应用</title>
-<meta name="description" content="Gitup Launcher 是面向 macOS 的 Rust 原生应用启动器：左侧边栏智能筛选、非对称双栏详情页、一键安装更新与历史回滚，内置 3 款开源工具并支持任意仓库订阅。" />
-<meta property="og:title" content="Gitup Launcher — 一个原生窗口，管好所有 GitHub macOS 应用" />
-<meta property="og:description" content="实时追踪 GitHub Releases，在原生侧边栏窗口里完成订阅、安装、更新、回滚与启动。Rust 编写，MIT 开源。" />
+<title>Gitup Launcher v0.6.0 — 一个原生窗口，管好所有 GitHub 应用</title>
+<meta name="description" content="Gitup Launcher 是 macOS 原生启动器：追踪 GitHub Releases，在一个侧边栏窗口里订阅仓库、安装、更新与回滚应用。Rust 编写，MIT 开源。" />
+<meta property="og:title" content="Gitup Launcher — 一个原生窗口，管好所有 GitHub 应用" />
+<meta property="og:description" content="追踪 GitHub Releases，在一个侧边栏窗口里订阅仓库、安装、更新与回滚应用。" />
 <meta property="og:type" content="website" />
 <link rel="icon" type="image/png" href="icon.png" />
 <style>
-/* hallmark: v1 | theme: gitup-native-obsidian-slate | critique: aligned website canvas, pure-black dark & low-glare soft-gray light tokens, removed fake OS chrome, glow blobs, tracked-caps kickers, and generic 3-col icon cards in favor of typographic hairline ledgers */
-
+/* hallmark: v2.0.0 | theme: gitup-native-slate-obsidian | critique: aligned v0.6.0 light/dark palette, uncropped 16:10 real app screenshots, fixed broken #subscribe hero CTA, removed external font blocking */
 :root {
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", sans-serif;
   --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", sans-serif;
   --font-mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-
-  --bg: #000000;
-  --band: #090a0c;
-  --surface: #0e1013;
-  --surface-hover: #15181d;
-  --control: #14161b;
-  --border: #23262d;
-  --border-strong: #343944;
-
-  --text: #f5f7fa;
-  --muted: #949ba6;
-  --faint: #68707c;
-
-  --accent: #6ea8ff;
-  --accent-hover: #89b9ff;
-  --accent-soft: rgba(110, 168, 255, 0.13);
-  --accent-border: rgba(110, 168, 255, 0.36);
-  --on-accent: #04070c;
-
-  --green: #48cc84;
-  --green-soft: rgba(72, 204, 132, 0.14);
-  --amber: #f7be4f;
-  --amber-soft: rgba(247, 190, 79, 0.14);
-
-  --tile-appvault-bg: #265ec7;
-  --tile-launcher-bg: #1e8f58;
-  --tile-netscope-bg: #188da8;
-  --tile-fg: #ffffff;
-
-  --scrim: rgba(0, 0, 0, 0.84);
-  --shadow-figure: 0 28px 72px rgba(0, 0, 0, 0.72);
-  --shadow-subtle: none;
-
-  --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 14px;
-}
-
-[data-theme="light"] {
-  --bg: #eaecef;
-  --band: #e2e5ea;
-  --surface: #f4f5f7;
-  --surface-hover: #ebeff5;
-  --control: #dfe3e9;
-  --border: #cfd4dc;
-  --border-strong: #b6bec9;
-
-  --text: #1a1d21;
-  --muted: #525862;
-  --faint: #6f7681;
-
-  --accent: #1a5ec9;
-  --accent-hover: #256ce0;
-  --accent-soft: rgba(26, 94, 201, 0.10);
-  --accent-border: rgba(26, 94, 201, 0.34);
-  --on-accent: #ffffff;
-
-  --green: #198247;
-  --green-soft: rgba(25, 130, 71, 0.12);
-  --amber: #9c6500;
-  --amber-soft: rgba(156, 101, 0, 0.12);
-
-  --tile-appvault-bg: #1d57be;
-  --tile-launcher-bg: #187d4b;
-  --tile-netscope-bg: #127a94;
-  --tile-fg: #ffffff;
-
-  --scrim: rgba(16, 20, 28, 0.76);
-  --shadow-figure: 0 24px 60px rgba(16, 20, 28, 0.16);
-  --shadow-subtle: 0 1px 2px rgba(16, 20, 28, 0.06), 0 3px 10px rgba(16, 20, 28, 0.04);
-}
-
-*, *::before, *::after {
-  box-sizing: border-box;
-}
-
-html, body {
-  overflow-x: clip;
-  margin: 0;
-  padding: 0;
-}
-
-html {
-  scroll-behavior: smooth;
-  scroll-padding-top: 72px;
-}
-
-body {
-  background-color: var(--bg);
-  color: var(--text);
-  font-family: var(--font-sans);
-  font-size: 15px;
-  line-height: 1.65;
-  -webkit-font-smoothing: antialiased;
-  transition: background-color 0.22s ease, color 0.22s ease;
-}
-
-a {
-  color: inherit;
-  text-decoration: none;
-}
-
-button {
-  font: inherit;
-  cursor: pointer;
-}
-
-img {
-  max-width: 100%;
-  display: block;
-}
-
-a:focus-visible,
-button:focus-visible,
-summary:focus-visible,
-[tabindex]:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-  border-radius: var(--radius-sm);
-}
-
-.mono {
-  font-family: var(--font-mono);
-}
-
-.container {
-  width: min(1160px, calc(100% - 48px));
-  margin-inline: auto;
-}
-
-/* ---------------- Header ---------------- */
-.site-header {
-  position: sticky;
-  top: 0;
-  z-index: 40;
-  background-color: var(--bg);
-  border-bottom: 1px solid var(--border);
-}
-
-.nav-inner {
-  height: 62px;
-  display: flex;
-  align-items: center;
-  gap: 28px;
-}
-
-.brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  font-family: var(--font-display);
-  font-weight: 700;
-  font-size: 15px;
-  letter-spacing: -0.02em;
-}
-
-.brand img {
-  width: 28px;
-  height: 28px;
-  border-radius: 7px;
-  border: 1px solid var(--border);
-}
-
-.nav-links {
-  display: flex;
-  align-items: center;
-  gap: 24px;
-  margin-left: auto;
-  font-size: 13.5px;
-  color: var(--muted);
-}
-
-.nav-links a {
-  padding: 4px 2px;
-  transition: color 0.15s ease;
-}
-
-.nav-links a:hover {
-  color: var(--text);
-}
-
-.nav-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-/* ---------------- Buttons ---------------- */
-.btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  height: 36px;
-  padding: 0 15px;
-  border-radius: var(--radius-sm);
-  border: 1px solid transparent;
-  font-size: 13.5px;
-  font-weight: 600;
-  white-space: nowrap;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.15s ease;
-}
-
-.btn:hover {
-  transform: translateY(-1px);
-}
-
-.btn:active {
-  transform: translateY(0);
-}
-
-.btn-lg {
-  height: 44px;
-  padding: 0 20px;
-  font-size: 14px;
-  border-radius: 8px;
-}
-
-.btn-primary {
-  background-color: var(--accent);
-  color: var(--on-accent);
-}
-
-.btn-primary:hover {
-  background-color: var(--accent-hover);
-}
-
-.btn-secondary {
-  background-color: var(--surface);
-  color: var(--text);
-  border-color: var(--border);
-  box-shadow: var(--shadow-subtle);
-}
-
-.btn-secondary:hover {
-  background-color: var(--surface-hover);
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.theme-btn {
-  height: 36px;
-  padding: 0 11px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background-color: var(--surface);
-  color: var(--muted);
-  font-size: 12.5px;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
-}
-
-.theme-btn:hover {
-  color: var(--text);
-  border-color: var(--border-strong);
-  background-color: var(--surface-hover);
-}
-
-.theme-label-dark { display: inline; }
-.theme-label-light { display: none; }
-[data-theme="light"] .theme-label-dark { display: none; }
-[data-theme="light"] .theme-label-light { display: inline; }
-
-/* ---------------- Hero (above the fold at 1280x800) ---------------- */
-.hero {
-  padding: 56px 0 60px;
-  border-bottom: 1px solid var(--border);
-}
-
-.hero-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
-  gap: 44px;
-  align-items: center;
-}
-
-.hero-copy {
-  min-width: 0;
-}
-
-.version-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 10px;
-  border-radius: var(--radius-sm);
-  background-color: var(--accent-soft);
-  border: 1px solid var(--accent-border);
-  color: var(--accent);
-  font-family: var(--font-mono);
-  font-size: 12px;
-  margin-bottom: 20px;
-}
-
-.hero h1 {
-  font-family: var(--font-display);
-  font-size: clamp(32px, 4.1vw, 48px);
-  line-height: 1.16;
-  letter-spacing: -0.03em;
-  font-weight: 750;
-  margin: 0 0 16px;
-  overflow-wrap: break-word;
-  min-width: 0;
-}
-
-.hero-lead {
-  font-size: 15.5px;
-  line-height: 1.75;
-  color: var(--muted);
-  max-width: 470px;
-  margin: 0 0 26px;
-}
-
-.hero-cta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-bottom: 22px;
-}
-
-.hero-facts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  list-style: none;
-  padding: 0;
-  margin: 0;
-}
-
-.hero-facts li {
-  font-size: 12px;
-  color: var(--muted);
-  background-color: var(--surface);
-  border: 1px solid var(--border);
-  padding: 4px 10px;
-  border-radius: var(--radius-sm);
-}
-
-.hero-figure {
-  margin: 0;
-  min-width: 0;
-  position: relative;
-  cursor: zoom-in;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--border);
-  background-color: var(--surface);
-  overflow: hidden;
-  box-shadow: var(--shadow-figure);
-  transition: border-color 0.18s ease, transform 0.18s ease;
-}
-
-.hero-figure:hover {
-  border-color: var(--border-strong);
-  transform: translateY(-2px);
-}
-
-.hero-figure img {
-  width: 100%;
-  height: auto;
-  display: block;
-}
-
-.hero-caption {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 14px;
-  border-top: 1px solid var(--border);
-  background-color: var(--band);
-  font-size: 12px;
-  color: var(--muted);
-}
-
-/* ---------------- Section Blocks ---------------- */
-.section {
-  padding: 72px 0;
-  border-bottom: 1px solid var(--border);
-}
-
-.section-band {
-  background-color: var(--band);
-}
-
-.section-head {
-  max-width: 640px;
-  margin-bottom: 36px;
-}
-
-.section-title {
-  font-family: var(--font-display);
-  font-size: clamp(24px, 2.8vw, 32px);
-  line-height: 1.24;
-  letter-spacing: -0.025em;
-  font-weight: 700;
-  margin: 0 0 10px;
-  overflow-wrap: break-word;
-  min-width: 0;
-}
-
-.section-desc {
-  font-size: 14.5px;
-  color: var(--muted);
-  margin: 0;
-  line-height: 1.75;
-}
-
-/* ---------------- 2x2 UI Architecture Ledger ---------------- */
-.ledger-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-}
-
-.ledger-item {
-  background-color: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  padding: 24px;
-  box-shadow: var(--shadow-subtle);
-  transition: border-color 0.16s ease, background-color 0.16s ease;
-}
-
-.ledger-item:hover {
-  border-color: var(--border-strong);
-  background-color: var(--surface-hover);
-}
-
-.ledger-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 10px;
-}
-
-.ledger-num {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 600;
-  padding: 2px 8px;
-  border-radius: var(--radius-sm);
-  background-color: var(--accent-soft);
-  color: var(--accent);
+  --bg: #eaecef; --band: #e2e5ea; --surface: #f4f5f7; --surface-hover: #ebeff5; --control: #dfe3e9;
+  --border: #cfd4dc; --border-strong: #b6bec9;
+  --text: #1a1d21; --muted: #525862; --faint: #6d7480;
+  --accent: #1a5ec9; --accent-hover: #256ce0; --accent-soft: rgba(26, 94, 201, 0.10); --accent-border: rgba(26, 94, 201, 0.34); --on-accent: #ffffff;
+  --statement-bg: #14171c; --statement-fg: #f4f6f9; --statement-muted: #9da4b0;
+  --tile-appvault: #1d57be; --tile-launcher: #187d4b; --tile-netscope: #127a94; --tile-fg: #ffffff;
+  --scrim: rgba(16, 20, 28, 0.78);
+  --shadow-shot: 0 22px 56px rgba(16, 20, 28, 0.14);
+  --shadow-card: 0 1px 2px rgba(16, 20, 28, 0.06), 0 3px 10px rgba(16, 20, 28, 0.04);
+  --radius-sm: 6px; --radius-md: 10px; --radius-lg: 14px;
+}
+[data-theme="dark"] {
+  --bg: #000000; --band: #090a0c; --surface: #0e1013; --surface-hover: #15181d; --control: #14161b;
+  --border: #23262d; --border-strong: #353a45;
+  --text: #f5f7fa; --muted: #949ba6; --faint: #68707c;
+  --accent: #6ea8ff; --accent-hover: #89b9ff; --accent-soft: rgba(110, 168, 255, 0.13); --accent-border: rgba(110, 168, 255, 0.36); --on-accent: #04070c;
+  --statement-bg: #0e1013; --statement-fg: #f5f7fa; --statement-muted: #949ba6;
+  --tile-appvault: #265ec7; --tile-launcher: #1e8f58; --tile-netscope: #188da8; --tile-fg: #ffffff;
+  --scrim: rgba(0, 0, 0, 0.86);
+  --shadow-shot: 0 28px 72px rgba(0, 0, 0, 0.78);
+  --shadow-card: none;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; overflow-x: clip; }
+html { font-size: 16px; scroll-behavior: smooth; background: var(--bg); color: var(--text); }
+body { font-family: var(--font-sans); line-height: 1.65; background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+img { max-width: 100%; height: auto; display: block; }
+a { color: inherit; }
+button { font: inherit; color: inherit; }
+:where(a, button, summary, [tabindex]):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+h1, h2, h3, p, ul, ol, figure, blockquote { margin: 0; }
+h1, h2, h3 { font-family: var(--font-display); font-weight: 700; letter-spacing: -0.025em; overflow-wrap: break-word; min-width: 0; }
+
+.container { width: 100%; max-width: 1120px; margin-inline: auto; padding-inline: clamp(20px, 4vw, 36px); }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.skip-link { position: absolute; left: -9999px; top: 8px; padding: 8px 14px; background: var(--accent); color: var(--on-accent); border-radius: var(--radius-sm); text-decoration: none; font-weight: 600; z-index: 200; }
+.skip-link:focus { left: 12px; }
+
+.nav { position: sticky; top: 0; z-index: 60; background: var(--bg); border-bottom: 1px solid var(--border); }
+.nav-inner { display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 64px; }
+.brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; font-family: var(--font-display); font-weight: 700; font-size: 1rem; letter-spacing: -0.015em; }
+.brand img { width: 28px; height: 28px; border-radius: var(--radius-sm); }
+.brand-ver { font-family: var(--font-mono); font-size: 0.75rem; font-weight: 500; color: var(--muted); padding: 2px 7px; border-radius: var(--radius-sm); background: var(--control); border: 1px solid var(--border); }
+.nav-links { display: flex; align-items: center; gap: 22px; }
+.nav-links a { text-decoration: none; font-size: 0.9rem; color: var(--muted); transition: color 0.15s ease; }
+.nav-links a:hover { color: var(--text); }
+.nav-tools { display: flex; align-items: center; gap: 10px; }
+.theme-btn { display: inline-flex; align-items: center; justify-content: center; height: 34px; padding: 0 12px; border-radius: var(--radius-sm); background: var(--surface); border: 1px solid var(--border); font-size: 0.85rem; font-weight: 500; cursor: pointer; transition: background-color 0.15s ease, border-color 0.15s ease; }
+.theme-btn:hover { background: var(--surface-hover); border-color: var(--border-strong); }
+
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 20px; border-radius: var(--radius-md); font-size: 0.95rem; font-weight: 600; text-decoration: none; cursor: pointer; border: 1px solid transparent; transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.12s ease; }
+.btn:active { transform: translateY(1px); }
+.btn-primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+.btn-secondary { background: var(--surface); color: var(--text); border-color: var(--border-strong); }
+.btn-secondary:hover { background: var(--surface-hover); border-color: var(--text); }
+.btn-sm { min-height: 34px; padding: 0 14px; font-size: 0.85rem; border-radius: var(--radius-sm); }
+
+.hero { padding-block: clamp(44px, 7vw, 84px) clamp(48px, 7vw, 80px); }
+.hero-copy { max-width: 760px; }
+.hero-tags { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+.tag { display: inline-flex; align-items: center; padding: 4px 10px; border-radius: var(--radius-sm); font-size: 0.82rem; font-weight: 500; color: var(--muted); background: var(--surface); border: 1px solid var(--border); }
+.tag-accent { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); font-family: var(--font-mono); }
+.hero h1 { font-size: clamp(2.1rem, 4.6vw, 3.35rem); line-height: 1.12; }
+.hero .lead { margin-top: 18px; font-size: clamp(1.02rem, 1.4vw, 1.18rem); color: var(--muted); max-width: 60ch; }
+.hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
+
+.shot-figure { margin-top: clamp(32px, 4.5vw, 48px); }
+.shot-trigger { display: block; width: 100%; padding: 0; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); overflow: hidden; background: var(--surface); box-shadow: var(--shadow-shot); cursor: zoom-in; transition: border-color 0.15s ease, transform 0.18s ease; }
+.shot-trigger:hover { border-color: var(--accent); transform: translateY(-2px); }
+.shot-trigger img { width: 100%; aspect-ratio: 1400 / 875; object-fit: contain; background: var(--surface); }
+.shot-caption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; margin-top: 12px; font-size: 0.86rem; color: var(--muted); }
+.shot-hint { color: var(--faint); }
+
+.section { padding-block: clamp(56px, 8vw, 96px); border-top: 1px solid var(--border); }
+.section-band { background: var(--band); }
+.section-head { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 16px 36px; align-items: end; margin-bottom: clamp(28px, 4vw, 44px); }
+.section-head h2 { font-size: clamp(1.6rem, 3vw, 2.3rem); line-height: 1.18; }
+.section-head p { color: var(--muted); font-size: 0.98rem; max-width: 48ch; }
+
+.workflow-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.workflow-item { padding: 24px; border-radius: var(--radius-md); background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-card); }
+.workflow-index { font-family: var(--font-mono); font-size: 0.8rem; font-weight: 600; color: var(--accent); margin-bottom: 10px; }
+.workflow-item h3 { font-size: 1.15rem; margin-bottom: 8px; }
+.workflow-item p { color: var(--muted); font-size: 0.94rem; }
+
+.repo-list { border-top: 1px solid var(--border-strong); }
+.repo-row { display: grid; grid-template-columns: 44px minmax(0, 200px) minmax(0, 1fr) auto; gap: 14px 20px; align-items: center; padding-block: 20px; border-bottom: 1px solid var(--border); }
+.repo-tile { width: 44px; height: 44px; border-radius: var(--radius-md); display: grid; place-items: center; font-family: var(--font-display); font-weight: 700; font-size: 1rem; color: var(--tile-fg); }
+.repo-tile-appvault { background: var(--tile-appvault); }
+.repo-tile-launcher { background: var(--tile-launcher); }
+.repo-tile-netscope { background: var(--tile-netscope); }
+.repo-meta h3 { font-size: 1.06rem; }
+.repo-slug { font-family: var(--font-mono); font-size: 0.82rem; color: var(--faint); margin-top: 2px; }
+.repo-desc { color: var(--muted); font-size: 0.94rem; }
+.repo-link { font-size: 0.88rem; font-weight: 600; color: var(--accent); text-decoration: none; padding: 6px 12px; border-radius: var(--radius-sm); border: 1px solid var(--accent-border); background: var(--accent-soft); transition: background-color 0.15s ease, border-color 0.15s ease; white-space: nowrap; }
+.repo-link:hover { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+
+.specs-grid { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 28px 40px; align-items: start; }
+.spec-list { list-style: none; padding: 0; border-top: 1px solid var(--border-strong); }
+.spec-list li { display: grid; grid-template-columns: minmax(0, 140px) minmax(0, 1fr); gap: 8px 20px; padding-block: 16px; border-bottom: 1px solid var(--border); }
+.spec-label { font-weight: 600; font-size: 0.94rem; }
+.spec-val { color: var(--muted); font-size: 0.93rem; }
+.shortcut-panel { padding: 24px; border-radius: var(--radius-md); background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-card); }
+.shortcut-panel h3 { font-size: 1.08rem; margin-bottom: 14px; }
+.shortcut-list { list-style: none; padding: 0; }
+.shortcut-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-block: 10px; border-bottom: 1px solid var(--border); font-size: 0.92rem; color: var(--muted); }
+.shortcut-list li:last-child { border-bottom: 0; padding-bottom: 0; }
+.kbd { font-family: var(--font-mono); font-size: 0.8rem; font-weight: 600; color: var(--text); background: var(--control); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 2px 8px; }
+
+.statement-band { background: var(--statement-bg); color: var(--statement-fg); padding-block: clamp(52px, 7vw, 84px); border-top: 1px solid var(--border); }
+.statement-grid { display: grid; grid-template-columns: minmax(0, 8fr) minmax(0, 4fr); gap: 24px 36px; align-items: end; }
+.statement-grid blockquote { font-family: var(--font-display); font-size: clamp(1.55rem, 3.2vw, 2.35rem); font-weight: 700; line-height: 1.2; letter-spacing: -0.025em; overflow-wrap: break-word; min-width: 0; }
+.statement-note { color: var(--statement-muted); font-size: 0.93rem; display: grid; gap: 10px; }
+
+.tabs-bar { display: inline-flex; gap: 6px; padding: 4px; border-radius: var(--radius-md); background: var(--control); border: 1px solid var(--border); margin-bottom: 24px; }
+.tab-btn { border: 1px solid transparent; background: transparent; padding: 8px 16px; border-radius: var(--radius-sm); font-size: 0.9rem; font-weight: 600; color: var(--muted); cursor: pointer; transition: background-color 0.15s ease, color 0.15s ease; }
+.tab-btn[aria-selected="true"] { background: var(--surface); color: var(--text); border-color: var(--border-strong); }
+.tab-panel[hidden] { display: none; }
+.steps { counter-reset: step; list-style: none; padding: 0; display: grid; gap: 14px; }
+.steps li { counter-increment: step; display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 16px; align-items: start; padding: 20px; border-radius: var(--radius-md); background: var(--surface); border: 1px solid var(--border); }
+.steps li::before { content: counter(step, decimal-leading-zero); font-family: var(--font-mono); font-size: 0.9rem; font-weight: 700; color: var(--accent); padding-top: 2px; }
+.steps h3 { font-size: 1.04rem; margin-bottom: 6px; }
+.steps p { color: var(--muted); font-size: 0.93rem; }
+.code-box { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border-radius: var(--radius-md); background: var(--surface); border: 1px solid var(--border-strong); font-family: var(--font-mono); font-size: 0.86rem; overflow-x: auto; }
+.code-box code { white-space: pre; }
+.copy-btn { flex-shrink: 0; padding: 6px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border-strong); background: var(--control); font-size: 0.82rem; font-weight: 600; cursor: pointer; transition: background-color 0.15s ease, border-color 0.15s ease; }
+.copy-btn:hover { background: var(--surface-hover); border-color: var(--accent); }
+
+.faq { border-top: 1px solid var(--border-strong); }
+.faq details { border-bottom: 1px solid var(--border); }
+.faq summary { list-style: none; cursor: pointer; padding-block: 18px; font-family: var(--font-display); font-weight: 700; font-size: 1.06rem; display: flex; align-items: center; justify-content: space-between; gap: 16px; transition: color 0.15s ease; }
+.faq summary::-webkit-details-marker { display: none; }
+.faq summary::after { content: "+"; font-family: var(--font-mono); font-weight: 500; color: var(--muted); font-size: 1.15rem; }
+.faq details[open] summary { color: var(--accent); }
+.faq details[open] summary::after { content: "−"; color: var(--accent); }
+.faq .answer { padding-bottom: 18px; color: var(--muted); font-size: 0.94rem; max-width: 68ch; }
+
+.footer { border-top: 1px solid var(--border); padding-block: 44px; background: var(--band); }
+.footer-inner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 20px 32px; }
+.footer-links { display: flex; flex-wrap: wrap; gap: 18px; font-size: 0.9rem; color: var(--muted); }
+.footer-links a { text-decoration: none; transition: color 0.15s ease; }
+.footer-links a:hover { color: var(--text); }
+.colophon { margin-top: 18px; font-size: 0.84rem; color: var(--faint); }
+
+.lightbox { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; padding: clamp(16px, 4vw, 40px); background: var(--scrim); }
+.lightbox[hidden] { display: none; }
+.lightbox-inner { position: relative; max-width: min(1240px, 100%); width: 100%; display: grid; gap: 12px; }
+.lightbox-bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; color: var(--statement-fg); font-size: 0.9rem; }
+.lightbox-close { padding: 6px 14px; border-radius: var(--radius-sm); background: var(--surface); color: var(--text); border: 1px solid var(--border-strong); font-size: 0.85rem; font-weight: 600; cursor: pointer; }
+.lightbox-img { width: 100%; max-height: 82dvh; object-fit: contain; border-radius: var(--radius-md); border: 1px solid var(--border-strong); background: var(--surface); }
+
+@media (max-width: 56rem) {
+  .nav-links { display: none; }
+  .section-head, .specs-grid, .statement-grid, .workflow-grid { grid-template-columns: minmax(0, 1fr); }
+  .repo-row { grid-template-columns: 44px minmax(0, 1fr); }
+  .repo-desc, .repo-link { grid-column: 1 / -1; justify-self: start; }
+}
+@media (max-width: 36rem) {
+  .spec-list li { grid-template-columns: minmax(0, 1fr); }
 }
-
-.ledger-item h3 {
-  font-size: 16px;
-  font-weight: 650;
-  margin: 0;
-  letter-spacing: -0.01em;
-}
-
-.ledger-item p {
-  font-size: 13.5px;
-  color: var(--muted);
-  margin: 0;
-  line-height: 1.75;
-}
-
-/* ---------------- Built-in Apps Directory ---------------- */
-.repo-list {
-  display: flex;
-  flex-direction: column;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background-color: var(--surface);
-  overflow: hidden;
-  box-shadow: var(--shadow-subtle);
-}
-
-.repo-row {
-  display: grid;
-  grid-template-columns: 44px minmax(0, 210px) minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 18px;
-  padding: 18px 20px;
-  border-bottom: 1px solid var(--border);
-  transition: background-color 0.15s ease;
-}
-
-.repo-row:last-child {
-  border-bottom: 0;
-}
-
-.repo-row:hover {
-  background-color: var(--surface-hover);
-}
-
-.repo-tile {
-  width: 44px;
-  height: 44px;
-  border-radius: 10px;
-  display: grid;
-  place-items: center;
-  font-family: var(--font-display);
-  font-weight: 750;
-  font-size: 18px;
-  color: var(--tile-fg);
-}
-
-.tile-appvault { background-color: var(--tile-appvault-bg); }
-.tile-launcher { background-color: var(--tile-launcher-bg); }
-.tile-netscope { background-color: var(--tile-netscope-bg); }
-
-.repo-name {
-  font-size: 15px;
-  font-weight: 650;
-}
-
-.repo-slug {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  color: var(--faint);
-  margin-top: 2px;
-}
-
-.repo-desc {
-  font-size: 13.5px;
-  color: var(--muted);
-  margin: 0;
-  line-height: 1.65;
-}
-
-.repo-action {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--accent);
-  padding: 6px 12px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--accent-border);
-  background-color: var(--accent-soft);
-  white-space: nowrap;
-  transition: background-color 0.15s ease, color 0.15s ease;
-}
-
-.repo-action:hover {
-  background-color: var(--accent);
-  color: var(--on-accent);
-}
-
-/* ---------------- Shortcuts & Capabilities Split ---------------- */
-.spec-split {
-  display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
-  gap: 20px;
-  align-items: start;
-}
-
-.spec-panel {
-  background-color: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  padding: 24px;
-  box-shadow: var(--shadow-subtle);
-}
-
-.spec-panel h3 {
-  font-size: 15.5px;
-  font-weight: 650;
-  margin: 0 0 16px;
-}
-
-.spec-rows {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-}
-
-.spec-rows li {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 11px 0;
-  border-top: 1px solid var(--border);
-  font-size: 13.5px;
-}
-
-.spec-rows li:first-child {
-  border-top: 0;
-  padding-top: 0;
-}
-
-.spec-rows li:last-child {
-  padding-bottom: 0;
-}
-
-.spec-key {
-  font-weight: 600;
-  color: var(--text);
-  white-space: nowrap;
-}
-
-.spec-val {
-  color: var(--muted);
-  text-align: right;
-}
-
-.kbd {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  padding: 2px 8px;
-  border-radius: var(--radius-sm);
-  background-color: var(--control);
-  border: 1px solid var(--border);
-  color: var(--text);
-}
-
-/* ---------------- Install & Build ---------------- */
-.tabs {
-  display: inline-flex;
-  gap: 4px;
-  padding: 4px;
-  background-color: var(--control);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  margin-bottom: 20px;
-}
-
-.tab {
-  padding: 6px 15px;
-  border-radius: var(--radius-sm);
-  border: 0;
-  background-color: transparent;
-  color: var(--muted);
-  font-size: 13px;
-  font-weight: 600;
-  transition: background-color 0.15s ease, color 0.15s ease;
-}
-
-.tab[aria-selected="true"] {
-  background-color: var(--surface);
-  color: var(--text);
-  box-shadow: var(--shadow-subtle);
-}
-
-.panel {
-  display: none;
-}
-
-.panel.active {
-  display: block;
-}
-
-.install-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr);
-  gap: 20px;
-}
-
-.install-box {
-  background-color: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  padding: 24px;
-  box-shadow: var(--shadow-subtle);
-}
-
-.step-list {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-}
-
-.step-list li {
-  display: flex;
-  gap: 12px;
-  padding: 12px 0;
-  border-bottom: 1px solid var(--border);
-  font-size: 13.5px;
-  color: var(--muted);
-}
-
-.step-list li:first-child {
-  padding-top: 0;
-}
-
-.step-list li:last-child {
-  border-bottom: 0;
-  padding-bottom: 0;
-}
-
-.step-num {
-  flex: none;
-  width: 22px;
-  height: 22px;
-  border-radius: var(--radius-sm);
-  background-color: var(--control);
-  color: var(--text);
-  display: grid;
-  place-items: center;
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  font-weight: 600;
-}
-
-.code-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 12px;
-  margin-top: 12px;
-  border-radius: var(--radius-sm);
-  background-color: var(--bg);
-  border: 1px solid var(--border);
-  min-width: 0;
-}
-
-.code-row code {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  color: var(--text);
-  overflow-x: auto;
-  white-space: pre;
-  min-width: 0;
-}
-
-.copy-btn {
-  flex: none;
-  padding: 4px 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background-color: var(--surface);
-  color: var(--muted);
-  font-size: 12px;
-  transition: border-color 0.15s ease, color 0.15s ease;
-}
-
-.copy-btn:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.note-box {
-  background-color: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  padding: 24px;
-  box-shadow: var(--shadow-subtle);
-}
-
-.note-box h3 {
-  font-size: 15px;
-  margin: 0 0 10px;
-}
-
-.note-box p {
-  font-size: 13px;
-  color: var(--muted);
-  margin: 0 0 10px;
-  line-height: 1.75;
-}
-
-.note-box p:last-child {
-  margin-bottom: 0;
-}
-
-/* ---------------- FAQ ---------------- */
-.faq-list {
-  max-width: 820px;
-}
-
-.faq-list details {
-  border-bottom: 1px solid var(--border);
-}
-
-.faq-list summary {
-  list-style: none;
-  cursor: pointer;
-  padding: 18px 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  font-size: 14.5px;
-  font-weight: 600;
-}
-
-.faq-list summary::-webkit-details-marker {
-  display: none;
-}
-
-.faq-list summary::after {
-  content: "+";
-  font-family: var(--font-mono);
-  font-size: 18px;
-  color: var(--faint);
-  font-weight: 400;
-}
-
-.faq-list details[open] summary::after {
-  content: "−";
-}
-
-.faq-list details p {
-  margin: 0 0 18px;
-  font-size: 13.5px;
-  color: var(--muted);
-  line-height: 1.8;
-}
-
-/* ---------------- Footer ---------------- */
-footer {
-  padding: 28px 0;
-  font-size: 12.5px;
-  color: var(--muted);
-}
-
-.footer-inner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-
-.footer-links {
-  display: flex;
-  gap: 20px;
-  flex-wrap: wrap;
-}
-
-.footer-links a:hover {
-  color: var(--text);
-}
-
-/* ---------------- Lightbox ---------------- */
-.lightbox {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  background-color: var(--scrim);
-  display: grid;
-  place-items: center;
-  padding: 28px;
-  opacity: 0;
-  visibility: hidden;
-  cursor: zoom-out;
-  transition: opacity 0.18s ease, visibility 0.18s ease;
-}
-
-.lightbox.open {
-  opacity: 1;
-  visibility: visible;
-}
-
-.lightbox img {
-  max-width: min(1280px, 100%);
-  max-height: 88vh;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-strong);
-  box-shadow: var(--shadow-figure);
-}
-
-/* ---------------- Responsive ---------------- */
-@media (max-width: 980px) {
-  .hero-grid,
-  .spec-split,
-  .install-grid {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 28px;
-  }
-  .repo-row {
-    grid-template-columns: 44px minmax(0, 1fr) auto;
-  }
-  .repo-desc {
-    grid-column: 2 / -1;
-  }
-}
-
-@media (max-width: 720px) {
-  .container {
-    width: min(100% - 32px, 1160px);
-  }
-  .nav-links,
-  .nav-actions .btn-secondary {
-    display: none;
-  }
-  .nav-actions {
-    margin-left: auto;
-  }
-  .hero {
-    padding: 40px 0 44px;
-  }
-  .section {
-    padding: 52px 0;
-  }
-  .ledger-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .repo-row {
-    grid-template-columns: 40px minmax(0, 1fr);
-  }
-  .repo-action {
-    grid-column: 2;
-    justify-self: start;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  *, *::before, *::after {
-    transition-duration: 0.01ms !important;
-    animation-duration: 0.01ms !important;
-  }
+  *, *::before, *::after { transition-duration: 0.001ms !important; animation-duration: 0.001ms !important; }
 }
 </style>
 </head>
 <body>
-
-<header class="site-header">
+<a class="skip-link" href="#main-content">跳至主要内容</a>
+<header class="nav">
   <div class="container nav-inner">
-    <a class="brand" href="#top">
-      <img src="icon.png" alt="Gitup Launcher 图标" />
+    <a class="brand" href="#top" aria-label="Gitup Launcher 首页">
+      <img src="icon.png" width="28" height="28" alt="" />
       <span>Gitup Launcher</span>
+      <span class="brand-ver">v0.6.0</span>
     </a>
-    <nav class="nav-links" aria-label="主导航">
-      <a href="#interface">全新界面</a>
+    <nav class="nav-links" aria-label="页面导航">
+      <a href="#subscribe">添加订阅</a>
+      <a href="#workflow">工作流</a>
       <a href="#catalog">内置仓库</a>
-      <a href="#specs">快捷键与特性</a>
-      <a href="#install">安装与构建</a>
+      <a href="#specs">特性与快捷键</a>
+      <a href="#install">安装</a>
       <a href="#faq">常见问题</a>
     </nav>
-    <div class="nav-actions">
-      <button class="theme-btn" id="themeToggle" type="button" aria-label="切换深浅色主题">
-        <span class="theme-label-dark">浅色柔灰</span>
-        <span class="theme-label-light">深色纯黑</span>
-      </button>
-      <a class="btn btn-secondary" href="https://github.com/zdx8/GitupLauncher" target="_blank" rel="noopener">GitHub</a>
-      <a class="btn btn-primary" href="https://github.com/zdx8/GitupLauncher/releases" target="_blank" rel="noopener">下载版本</a>
+    <div class="nav-tools">
+      <button type="button" class="theme-btn" id="theme-toggle" aria-pressed="false">切换深色</button>
+      <a class="btn btn-primary btn-sm" href="https://github.com/zdx8/GitupLauncher/releases" target="_blank" rel="noopener noreferrer">下载</a>
     </div>
   </div>
 </header>
 
-<main id="top">
-
-  <section class="hero">
-    <div class="container hero-grid">
+<main id="main-content">
+  <section class="hero" id="top">
+    <div class="container">
       <div class="hero-copy">
-        <div class="version-tag">v0.5.0 / macOS 11+ / Apple Silicon / MIT</div>
-        <h1>一个原生窗口，<br />管好所有 GitHub 应用</h1>
-        <p class="hero-lead">面向 macOS 的 Rust 原生启动器。采用左侧边栏与非对称双栏详情页，实时追踪 GitHub Releases，在一个界面完成订阅、安装、更新、回滚与启动。</p>
-        <div class="hero-cta">
-          <a class="btn btn-primary btn-lg" href="https://github.com/zdx8/GitupLauncher/releases" target="_blank" rel="noopener">前往 Releases 下载</a>
-          <a class="btn btn-secondary btn-lg" href="https://github.com/zdx8/GitupLauncher" target="_blank" rel="noopener">查看源码</a>
+        <div class="hero-tags">
+          <span class="tag tag-accent">v0.6.0</span>
+          <span class="tag">macOS 11 及以上</span>
+          <span class="tag">Apple Silicon</span>
+          <span class="tag">Rust 原生</span>
+          <span class="tag">MIT 开源</span>
         </div>
-        <ul class="hero-facts">
-          <li>Rust + egui 原生编译</li>
-          <li>直连 GitHub API</li>
-          <li>自动识别系统代理</li>
-          <li>零中转零遥测</li>
-        </ul>
+        <h1>一个原生窗口，管好所有 GitHub 应用</h1>
+        <p class="lead">订阅任意 GitHub Releases 仓库，在一个低眩光原生侧边栏里完成发现、安装、一键更新与历史版本回滚。</p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="https://github.com/zdx8/GitupLauncher/releases" target="_blank" rel="noopener noreferrer">下载 macOS 安装包</a>
+          <a class="btn btn-secondary" href="https://github.com/zdx8/GitupLauncher" target="_blank" rel="noopener noreferrer">查看 GitHub 源码</a>
+        </div>
       </div>
 
-      <figure class="hero-figure" id="showcase" role="button" tabindex="0" aria-label="点击放大查看应用界面截图">
-        <img src="screenshot.png" alt="Gitup Launcher 桌面端界面预览" />
-        <figcaption class="hero-caption">
-          <span>Gitup Launcher macOS 桌面端界面</span>
-          <span>点击放大预览</span>
+      <figure class="shot-figure">
+        <button type="button" class="shot-trigger" data-lightbox-src="screenshot.png" data-lightbox-caption="主界面（列表视图）：220px 原生侧边栏按状态筛选，顶栏集成搜索、排序、刷新与视图切换" aria-label="点击放大查看主界面截图">
+          <img src="screenshot.png" width="1400" height="875" alt="Gitup Launcher v0.6.0 浅色主界面：左侧 220px 边栏显示全部应用、已安装、可更新与未安装计数，右侧为已订阅应用列表" fetchpriority="high" />
+        </button>
+        <figcaption class="shot-caption">
+          <span>v0.6.0 主界面（浅色模式列表视图）：左侧 220px 原生边栏与精简顶栏</span>
+          <span class="shot-hint">点击截图可全屏放大查看</span>
         </figcaption>
       </figure>
     </div>
   </section>
 
-  <section class="section section-band" id="interface">
+  <section class="section section-band" id="subscribe">
     <div class="container">
       <div class="section-head">
-        <h2 class="section-title">围绕原生桌面效率重构的全新界面</h2>
-        <p class="section-desc">告别堆满工具栏的旧布局，将筛选、操作与版本信息放回最顺手的位置。</p>
+        <h2>粘贴仓库地址，自动追踪 Releases</h2>
+        <p>支持完整 GitHub 链接或 owner/repo 短格式。回车后自动拉取版本列表并识别适用于 Apple Silicon 的 DMG 与 ZIP 安装包。</p>
       </div>
-      <div class="ledger-grid">
-        <article class="ledger-item">
-          <div class="ledger-head">
-            <span class="ledger-num">01</span>
-            <h3>左侧边栏与更新高亮横幅</h3>
-          </div>
-          <p>侧边栏收纳「全部应用 / 已安装 / 可更新 / 未安装」实时计数导航、快速添加订阅与偏好设置；检测到新版本时，主舞台顶部自动浮现更新横幅，支持一键全部更新。</p>
-        </article>
-        <article class="ledger-item">
-          <div class="ledger-head">
-            <span class="ledger-num">02</span>
-            <h3>非对称双栏应用详情页</h3>
-          </div>
-          <p>顶部展示应用 Hero 卡片与 4 项发布指标（最新版本、发布日期、安装包大小、架构平台），下方左栏阅读更新日志、右栏浏览功能特性，一屏看清升级内容。</p>
-        </article>
-        <article class="ledger-item">
-          <div class="ledger-head">
-            <span class="ledger-num">03</span>
-            <h3>清晰的交互反馈与防误触</h3>
-          </div>
-          <p>区分「更新」「安装」「打开」三档按钮视觉权重；下载中悬停即可切换为「取消下载」随时中止；卸载软件与删除订阅均配备二次确认弹窗，避免误操作。</p>
-        </article>
-        <article class="ledger-item">
-          <div class="ledger-head">
-            <span class="ledger-num">04</span>
-            <h3>纯黑深色与柔灰浅色双外观</h3>
-          </div>
-          <p>深色主题采用纯黑底色配微抬升卡片，浅色主题调校为低眩光冷灰层级与轻柔投影，默认跟随 macOS 系统外观自动切换。</p>
-        </article>
-      </div>
+      <figure class="shot-figure">
+        <button type="button" class="shot-trigger" data-lightbox-src="subscribe.png" data-lightbox-caption="网格视图与「添加订阅」弹窗：支持 owner/repo 或完整 GitHub 仓库链接，自动拉取 Releases" aria-label="点击放大查看添加订阅界面截图">
+          <img src="subscribe.png" width="1400" height="875" alt="Gitup Launcher v0.6.0 网格视图与添加订阅弹窗：输入框支持粘贴 GitHub 仓库链接或 owner/repo" loading="lazy" />
+        </button>
+        <figcaption class="shot-caption">
+          <span>网格视图与「添加订阅」弹窗：支持粘贴 https://github.com/owner/repo 或 owner/repo</span>
+          <span class="shot-hint">点击截图可全屏放大查看</span>
+        </figcaption>
+      </figure>
     </div>
   </section>
 
   <section class="section" id="catalog">
     <div class="container">
       <div class="section-head">
-        <h2 class="section-title">内置 3 款开源 macOS 工具</h2>
-        <p class="section-desc">首次打开即可管理这 3 个默认仓库，也可以随时粘贴任意公开的 owner/repo 或 GitHub 链接批量订阅。</p>
+        <h2>开箱即用的内置仓库</h2>
+        <p>首次打开即内置三款开源 macOS 工具，你也可以随时添加或移除任意第三方 GitHub Releases 仓库。</p>
       </div>
       <div class="repo-list">
         <div class="repo-row">
-          <div class="repo-tile tile-appvault" aria-hidden="true">A</div>
-          <div>
-            <div class="repo-name">AppVault</div>
+          <div class="repo-tile repo-tile-appvault" aria-hidden="true">AV</div>
+          <div class="repo-meta">
+            <h3>AppVault</h3>
             <div class="repo-slug">zdx8/AppVault</div>
           </div>
-          <p class="repo-desc">macOS 原生应用保险箱，基于 APFS 稀疏加密捆绑包与 Touch ID 快速解锁保护敏感应用。</p>
-          <a class="repo-action" href="https://github.com/zdx8/AppVault" target="_blank" rel="noopener">查看仓库</a>
+          <p class="repo-desc">把常用敏感应用存放在加密 APFS 保险箱中，支持 Touch ID 一触解锁。</p>
+          <span class="tag">内置订阅</span>
         </div>
         <div class="repo-row">
-          <div class="repo-tile tile-launcher" aria-hidden="true">G</div>
-          <div>
-            <div class="repo-name">Gitup Launcher</div>
+          <div class="repo-tile repo-tile-launcher" aria-hidden="true">GL</div>
+          <div class="repo-meta">
+            <h3>Gitup Launcher</h3>
             <div class="repo-slug">zdx8/GitupLauncher</div>
           </div>
-          <p class="repo-desc">GitHub Releases macOS 应用启动器，免拖 DMG 一键安装、更新、回滚与启动器自更新。</p>
-          <a class="repo-action" href="https://github.com/zdx8/GitupLauncher" target="_blank" rel="noopener">查看仓库</a>
+          <p class="repo-desc">一个原生窗口管理 GitHub Releases 上的 macOS 应用，内置自更新机制，退出时安全完成替换。</p>
+          <a class="repo-link" href="https://github.com/zdx8/GitupLauncher" target="_blank" rel="noopener noreferrer">查看仓库</a>
         </div>
         <div class="repo-row">
-          <div class="repo-tile tile-netscope" aria-hidden="true">N</div>
-          <div>
-            <div class="repo-name">NetScope</div>
+          <div class="repo-tile repo-tile-netscope" aria-hidden="true">NS</div>
+          <div class="repo-meta">
+            <h3>NetScope</h3>
             <div class="repo-slug">zdx8/NetScope</div>
           </div>
-          <p class="repo-desc">菜单栏上的应用级流量监控，实时显示上下行速率并按应用统计后台流量。</p>
-          <a class="repo-action" href="https://github.com/zdx8/NetScope" target="_blank" rel="noopener">查看仓库</a>
+          <p class="repo-desc">轻量级菜单栏应用级流量监控，实时展示系统上下行速率与按应用划分的网络占用。</p>
+          <span class="tag">内置订阅</span>
         </div>
       </div>
     </div>
   </section>
 
-  <section class="section section-band" id="specs">
+  <section class="section section-band" id="workflow">
     <div class="container">
       <div class="section-head">
-        <h2 class="section-title">键盘效率与底层稳健性</h2>
-        <p class="section-desc">不仅界面轻快，底层安装、卸载、网络代理与缓存策略同样面向长期日常使用打磨。</p>
+        <h2>侧边栏就是你的工作流</h2>
+        <p>左侧固定 220px 边栏实时统计四类应用状态，搭配顶栏搜索与更新提示条，状态一目了然。</p>
       </div>
-      <div class="spec-split">
-        <div class="spec-panel">
-          <h3>核心能力</h3>
-          <ul class="spec-rows">
-            <li><span class="spec-key">安装与回滚</span><span class="spec-val">自动识别 arm64 / universal 资产，替换失败自动回滚</span></li>
-            <li><span class="spec-key">安全卸载</span><span class="spec-val">后台线程调用 NSFileManager 移入废纸篓，不卡界面</span></li>
-            <li><span class="spec-key">定位与分享</span><span class="spec-val">菜单支持在 Finder 中显示，设置页一键复制订阅清单</span></li>
-            <li><span class="spec-key">网络与缓存</span><span class="spec-val">自动读取 macOS 系统代理，ETag 条件请求省 API 配额</span></li>
-            <li><span class="spec-key">启动器自更新</span><span class="spec-val">后台下载新包并校验签名，退出后安全替换并重启</span></li>
-            <li><span class="spec-key">隐私与配置</span><span class="spec-val">Token 仅存本机受保护配置，绝不发送至第三方域名</span></li>
-          </ul>
-        </div>
-        <div class="spec-panel">
+      <div class="workflow-grid">
+        <article class="workflow-item">
+          <div class="workflow-index">01</div>
+          <h3>全部应用</h3>
+          <p>支持卡片网格与紧凑列表双视图切换，按名称、最近更新或状态排序，版本号与更新日期同屏呈现。</p>
+        </article>
+        <article class="workflow-item">
+          <div class="workflow-index">02</div>
+          <h3>已安装</h3>
+          <p>聚焦本机已安装工具，支持直接打开、在 Finder 中显示、浏览 Release Notes、回滚历史版本与安全卸载。</p>
+        </article>
+        <article class="workflow-item">
+          <div class="workflow-index">03</div>
+          <h3>可更新</h3>
+          <p>检测到新版本时在顶部高亮提示，支持单个或一键全部更新；下载过程悬停即可取消，失败自动保留旧版。</p>
+        </article>
+        <article class="workflow-item">
+          <div class="workflow-index">04</div>
+          <h3>未安装</h3>
+          <p>自动匹配 Releases 中的 arm64 或 universal 资产并安装到 Applications，省去手动挂载镜像与拖拽步骤。</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="specs">
+    <div class="container">
+      <div class="section-head">
+        <h2>v0.6.0 细节与原生体验</h2>
+        <p>面向 macOS 桌面日常高频使用打磨，视觉克制、反馈直接、不抢占系统资源。</p>
+      </div>
+      <div class="specs-grid">
+        <ul class="spec-list">
+          <li>
+            <span class="spec-label">双主题外观</span>
+            <span class="spec-val">低眩光柔灰浅色与纯黑高对比深色双主题，可跟随系统外观自动切换或在偏好设置中手动固定。</span>
+          </li>
+          <li>
+            <span class="spec-label">非对称详情页</span>
+            <span class="spec-val">左侧清晰展示版本历史与完整更新日志，右侧集中提供打开、安装、在 Finder 中显示与回滚操作。</span>
+          </li>
+          <li>
+            <span class="spec-label">安全与可控</span>
+            <span class="spec-val">下载按钮悬停即可取消；卸载与移除订阅提供二次确认弹窗；一键复制完整订阅列表便于备份分享。</span>
+          </li>
+          <li>
+            <span class="spec-label">省配额与缓存</span>
+            <span class="spec-val">使用 ETag 条件请求节省 GitHub API 额度，仅向 GitHub REST API 主机发送个人访问令牌。</span>
+          </li>
+        </ul>
+
+        <aside class="shortcut-panel" aria-label="macOS 快捷键">
           <h3>常用快捷键</h3>
-          <ul class="spec-rows">
-            <li><span class="spec-key">聚焦搜索框</span><span class="kbd">⌘F</span></li>
-            <li><span class="spec-key">刷新全部仓库更新</span><span class="kbd">⌘R</span></li>
-            <li><span class="spec-key">打开添加订阅</span><span class="kbd">⌘N</span></li>
-            <li><span class="spec-key">打开或关闭偏好设置</span><span class="kbd">⌘,</span></li>
-            <li><span class="spec-key">逐层关闭弹窗 / 返回主页</span><span class="kbd">Esc</span></li>
+          <ul class="shortcut-list">
+            <li><span>聚焦顶部搜索框</span><kbd class="kbd">⌘ F</kbd></li>
+            <li><span>刷新全部仓库 Releases</span><kbd class="kbd">⌘ R</kbd></li>
+            <li><span>打开「添加订阅」弹窗</span><kbd class="kbd">⌘ N</kbd></li>
+            <li><span>打开偏好设置</span><kbd class="kbd">⌘ ,</kbd></li>
+            <li><span>关闭弹窗或返回列表</span><kbd class="kbd">Esc</kbd></li>
           </ul>
-        </div>
+        </aside>
       </div>
     </div>
   </section>
 
-  <section class="section" id="install">
+  <section class="statement-band">
+    <div class="container statement-grid">
+      <blockquote>纯 Rust 原生构建。ETag 缓存省配额，零遥测，无后台驻留进程。</blockquote>
+      <div class="statement-note">
+        <span>自动遵循系统网络代理与深浅色外观</span>
+        <span>Rust 与 eframe / egui 0.37 编写，MIT 协议开源</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="section section-band" id="install">
     <div class="container">
       <div class="section-head">
-        <h2 class="section-title">安装与自行构建</h2>
-        <p class="section-desc">适用于 macOS 11 及以上系统，Apple Silicon（arm64）芯片。</p>
+        <h2>快速开始</h2>
+        <p>面向 macOS 11 及以上与 Apple Silicon 机型，提供免编译 DMG 安装包与从源码构建两种方式。</p>
       </div>
-      <div class="tabs" role="tablist" aria-label="安装方式">
-        <button class="tab" role="tab" aria-selected="true" data-tab="dmg" type="button">下载安装包</button>
-        <button class="tab" role="tab" aria-selected="false" data-tab="src" type="button">从源码构建</button>
+
+      <div class="tabs-bar" role="tablist" aria-label="安装方式">
+        <button type="button" class="tab-btn" role="tab" id="tab-dmg" aria-controls="panel-dmg" aria-selected="true">下载 DMG（推荐）</button>
+        <button type="button" class="tab-btn" role="tab" id="tab-src" aria-controls="panel-src" aria-selected="false">从源码构建</button>
       </div>
-      <div class="panel active" id="panel-dmg" role="tabpanel">
-        <div class="install-grid">
-          <div class="install-box">
-            <ol class="step-list">
-              <li><span class="step-num">1</span><span>前往 GitHub Releases 下载 <span class="mono">GitupLauncher-macOS-arm64.dmg</span>，打开后将应用拖入「应用程序」目录。</span></li>
-              <li><span class="step-num">2</span><span>首次启动在访达中右键点击应用选择「打开」，或在「系统设置 / 隐私与安全性」中允许运行。</span></li>
-              <li><span class="step-num">3</span><span>如需高频刷新大量仓库，可在「偏好设置 / GitHub Token」填入只读访问令牌，将额度提升至每小时 5000 次。</span></li>
-            </ol>
-          </div>
-          <div class="note-box">
-            <h3>关于 ad-hoc 签名</h3>
-            <p>预编译包采用 ad-hoc 签名，未附带 Apple Developer ID，首次运行需在系统安全设置中手动放行一次。</p>
-            <p>也可以在终端清除隔离属性后直接打开：</p>
-            <div class="code-row">
-              <code>xattr -dr com.apple.quarantine "/Applications/Gitup Launcher.app"</code>
-              <button class="copy-btn" type="button">复制</button>
+
+      <div id="panel-dmg" class="tab-panel" role="tabpanel" aria-labelledby="tab-dmg">
+        <ol class="steps">
+          <li>
+            <div>
+              <h3>获取最新安装包</h3>
+              <p>前往 <a href="https://github.com/zdx8/GitupLauncher/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a> 下载 <code>GitupLauncher-macOS-arm64.dmg</code>，固定文件名始终对应最新发布版本。</p>
             </div>
-          </div>
-        </div>
-      </div>
-      <div class="panel" id="panel-src" role="tabpanel">
-        <div class="install-grid">
-          <div class="install-box">
-            <p style="margin:0 0 8px;font-size:13.5px;color:var(--muted);">准备 Rust 1.85+ 与 Xcode 命令行工具，克隆仓库后进入 <span class="mono">app</span> 目录执行打包脚本即可生成可运行的 <span class="mono">Gitup Launcher.app</span>。</p>
-            <div class="code-row">
-              <code>cargo test &amp;&amp; ./bundle.sh</code>
-              <button class="copy-btn" type="button">复制</button>
+          </li>
+          <li>
+            <div>
+              <h3>拖入应用程序目录</h3>
+              <p>双击挂载 DMG 后将应用拖进 Applications。由于采用本地 ad-hoc 签名，首次打开若被系统拦截，请右键应用图标并选择「打开」。</p>
             </div>
-          </div>
-          <div class="note-box">
-            <h3>开源协议</h3>
-            <p>项目采用 MIT 协议开源，欢迎在 GitHub 提交 Issue 或 Pull Request。内置字体遵循 SIL Open Font License。</p>
-          </div>
-        </div>
+          </li>
+          <li>
+            <div>
+              <h3>粘贴仓库并开始管理</h3>
+              <p>按下 <kbd class="kbd">⌘ N</kbd> 或点击左下角「添加订阅」，粘贴任意发布 macOS 产物的 GitHub 仓库地址即可。</p>
+            </div>
+          </li>
+        </ol>
+      </div>
+
+      <div id="panel-src" class="tab-panel" role="tabpanel" aria-labelledby="tab-src" hidden>
+        <ol class="steps">
+          <li>
+            <div>
+              <h3>准备本地构建环境</h3>
+              <p>克隆仓库至本地后进入 <code>app</code> 目录，需本机已安装 Rust stable 工具链与 Xcode Command Line Tools。</p>
+            </div>
+          </li>
+          <li>
+            <div>
+              <h3>编译发布版本</h3>
+              <div class="code-box">
+                <code id="build-cmd">cargo build --release</code>
+                <button type="button" class="copy-btn" data-copy-target="build-cmd">复制命令</button>
+              </div>
+            </div>
+          </li>
+        </ol>
       </div>
     </div>
   </section>
 
-  <section class="section section-band" id="faq">
+  <section class="section" id="faq">
     <div class="container">
       <div class="section-head">
-        <h2 class="section-title">常见问题</h2>
+        <h2>常见问题</h2>
+        <p>关于 API 配额、硬件架构支持与内置自更新机制的说明。</p>
       </div>
-      <div class="faq-list">
+      <div class="faq">
         <details>
-          <summary>需要 GitHub 账号或 Token 吗？</summary>
-          <p>不需要。匿名即可读取公开仓库的 Releases，限额为每小时 60 次请求，配合 ETag 缓存日常足够使用。在「偏好设置」填入只读 Personal Access Token 可提升至每小时 5000 次，令牌仅保存在本机 0600 权限配置文件中。</p>
+          <summary>不填写 GitHub Token 可以正常使用吗</summary>
+          <div class="answer">可以。GitHub 匿名 API 每小时提供 60 次请求，配合 ETag 条件缓存通常足够日常使用；若订阅仓库较多，可在偏好设置中填入个人 Token 将额度提升至每小时 5000 次。</div>
         </details>
         <details>
-          <summary>中国大陆网络环境或代理环境下能用吗？</summary>
-          <p>启动器会自动读取 macOS 系统代理设置（HTTP / HTTPS / SOCKS），同时也兼容标准环境变量代理；如遇网络异常，底栏会直接给出具体原因并保留上次缓存的版本信息。</p>
+          <summary>填写的 Token 会被发往哪些地址</summary>
+          <div class="answer">个人 Token 仅随请求发往 GitHub REST API 主机，下载安装包时跳转外部对象存储不会携带 Authorization 请求头，且本地不会上传任何遥测数据。</div>
         </details>
         <details>
-          <summary>如何批量导入或迁移我的订阅列表？</summary>
-          <p>按 <span class="mono">⌘N</span> 或点击侧边栏「添加订阅」，切换批量模式可一次粘贴多行链接或 <span class="mono">owner/repo</span>。换机或分享给朋友时，在「偏好设置 / 已订阅仓库」点击「复制清单」即可一键导出。</p>
+          <summary>哪些 GitHub 仓库可以加入订阅</summary>
+          <div class="answer">任意在 GitHub Releases 中发布 macOS 产物（DMG 或包含 .app 的 ZIP，支持 arm64 或 universal 架构）的公开仓库，或配置 Token 后的私有仓库均可订阅。</div>
         </details>
         <details>
-          <summary>卸载软件会删掉订阅记录吗？</summary>
-          <p>不会。「卸载软件」仅将本机对应的 <span class="mono">.app</span> 安全移入废纸篓，仓库订阅会保留，随时可一键重装；「删除订阅」则仅从列表移除仓库，不会删除本机已安装的应用。</p>
+          <summary>是否支持 Intel Mac</summary>
+          <div class="answer">当前官方 Releases 仅提供面向 Apple Silicon 的 arm64 构建，暂未提供 Intel（x86_64）预编译包。</div>
         </details>
         <details>
-          <summary>会上传任何使用数据吗？</summary>
-          <p>不会。启动器直连 GitHub API，无中转服务器、无统计埋点。本地版本检测直接读取各应用自身的 <span class="mono">Info.plist</span>。</p>
+          <summary>Gitup Launcher 自身如何更新</summary>
+          <div class="answer">v0.4.0 及以上版本内置自更新能力：检测到新版后可在后台下载并校验，退出应用时安全替换，无需重复手动下载 DMG。</div>
         </details>
       </div>
     </div>
   </section>
-
 </main>
 
-<footer>
-  <div class="container footer-inner">
-    <div>Gitup Launcher / MIT License / 开源 macOS 应用启动器</div>
-    <div class="footer-links">
-      <a href="https://github.com/zdx8/GitupLauncher" target="_blank" rel="noopener">GitHub</a>
-      <a href="https://github.com/zdx8/GitupLauncher/releases" target="_blank" rel="noopener">Releases</a>
-      <a href="https://github.com/zdx8/GitupLauncher/issues" target="_blank" rel="noopener">反馈问题</a>
-      <a href="https://github.com/zdx8/GitupLauncher/blob/main/LICENSE" target="_blank" rel="noopener">MIT 协议</a>
+<footer class="footer">
+  <div class="container">
+    <div class="footer-inner">
+      <a class="brand" href="#top">
+        <img src="icon.png" width="28" height="28" alt="" />
+        <span>Gitup Launcher</span>
+        <span class="brand-ver">v0.6.0</span>
+      </a>
+      <div class="footer-links">
+        <a href="https://github.com/zdx8/GitupLauncher" target="_blank" rel="noopener noreferrer">GitHub 源码</a>
+        <a href="https://github.com/zdx8/GitupLauncher/releases" target="_blank" rel="noopener noreferrer">Releases 下载</a>
+        <a href="https://github.com/zdx8/GitupLauncher/issues" target="_blank" rel="noopener noreferrer">反馈问题</a>
+        <a href="https://github.com/zdx8/GitupLauncher/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT 许可</a>
+        <a href="#top">回到顶部</a>
+      </div>
     </div>
+    <p class="colophon">macOS 11 及以上，Apple Silicon，Rust / eframe 0.37 原生编写</p>
   </div>
 </footer>
 
-<div class="lightbox" id="lightbox" aria-hidden="true">
-  <img src="screenshot.png" alt="Gitup Launcher 主界面放大预览" />
+<div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="截图预览" hidden>
+  <div class="lightbox-inner">
+    <div class="lightbox-bar">
+      <span id="lightbox-caption"></span>
+      <button type="button" class="lightbox-close" id="lightbox-close">关闭（Esc）</button>
+    </div>
+    <img class="lightbox-img" id="lightbox-img" src="" alt="" />
+  </div>
 </div>
 
 <script>
-(function () {
-  var root = document.documentElement;
-  var KEY = 'gitup-site-theme';
-  function safeGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
-  function safeSet(k, v) { try { localStorage.setItem(k, v); } catch (_) {} }
-  var saved = safeGet(KEY);
-  var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-  root.setAttribute('data-theme', saved || (prefersDark ? 'dark' : 'light'));
-
-  document.getElementById('themeToggle').addEventListener('click', function () {
-    var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
-    root.setAttribute('data-theme', next);
-    safeSet(KEY, next);
+(() => {
+  const root = document.documentElement;
+  const themeBtn = document.getElementById('theme-toggle');
+  const applyTheme = (mode) => {
+    const isDark = mode === 'dark';
+    if (isDark) root.setAttribute('data-theme', 'dark');
+    else root.removeAttribute('data-theme');
+    if (themeBtn) {
+      themeBtn.textContent = isDark ? '切换浅色' : '切换深色';
+      themeBtn.setAttribute('aria-pressed', String(isDark));
+    }
+  };
+  const saved = localStorage.getItem('gitup-theme');
+  if (saved === 'dark' || saved === 'light') applyTheme(saved);
+  themeBtn?.addEventListener('click', () => {
+    const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    applyTheme(next);
+    localStorage.setItem('gitup-theme', next);
   });
 
-  document.querySelectorAll('.tab').forEach(function (tab) {
-    tab.addEventListener('click', function () {
-      document.querySelectorAll('.tab').forEach(function (t) { t.setAttribute('aria-selected', 'false'); });
-      document.querySelectorAll('.panel').forEach(function (p) { p.classList.remove('active'); });
+  document.querySelectorAll('[role="tab"]').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      document.querySelectorAll('[role="tab"]').forEach((t) => t.setAttribute('aria-selected', 'false'));
+      document.querySelectorAll('[role="tabpanel"]').forEach((p) => p.setAttribute('hidden', ''));
       tab.setAttribute('aria-selected', 'true');
-      var target = document.getElementById('panel-' + tab.getAttribute('data-tab'));
-      if (target) target.classList.add('active');
+      const panel = document.getElementById(tab.getAttribute('aria-controls'));
+      panel?.removeAttribute('hidden');
     });
   });
 
-  document.querySelectorAll('.copy-btn').forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      var code = btn.parentElement.querySelector('code').textContent.trim();
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(code).then(function () {
-          btn.textContent = '已复制';
-          setTimeout(function () { btn.textContent = '复制'; }, 1400);
-        });
-      }
+  document.querySelectorAll('[data-copy-target]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const target = document.getElementById(btn.getAttribute('data-copy-target'));
+      if (!target) return;
+      try {
+        await navigator.clipboard.writeText(target.textContent.trim());
+        const prev = btn.textContent;
+        btn.textContent = '已复制';
+        setTimeout(() => { btn.textContent = prev; }, 1600);
+      } catch (_) {}
     });
   });
 
-  var lightbox = document.getElementById('lightbox');
-  var showcase = document.getElementById('showcase');
-  function openBox() { lightbox.classList.add('open'); lightbox.setAttribute('aria-hidden', 'false'); }
-  function closeBox() { lightbox.classList.remove('open'); lightbox.setAttribute('aria-hidden', 'true'); }
-  showcase.addEventListener('click', openBox);
-  showcase.addEventListener('keydown', function (e) {
-    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openBox(); }
+  const lb = document.getElementById('lightbox');
+  const lbImg = document.getElementById('lightbox-img');
+  const lbCap = document.getElementById('lightbox-caption');
+  const lbClose = document.getElementById('lightbox-close');
+  let lastTrigger = null;
+  const closeLb = () => {
+    if (!lb || lb.hidden) return;
+    lb.hidden = true;
+    lbImg.src = '';
+    lastTrigger?.focus();
+  };
+  document.querySelectorAll('[data-lightbox-src]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      lastTrigger = btn;
+      lbImg.src = btn.getAttribute('data-lightbox-src') || '';
+      lbImg.alt = btn.querySelector('img')?.alt || '';
+      lbCap.textContent = btn.getAttribute('data-lightbox-caption') || '';
+      lb.hidden = false;
+      lbClose?.focus();
+    });
   });
-  lightbox.addEventListener('click', closeBox);
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeBox(); });
+  lbClose?.addEventListener('click', closeLb);
+  lb?.addEventListener('click', (e) => { if (e.target === lb) closeLb(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeLb(); });
 })();
 </script>
 </body>
